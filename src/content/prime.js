@@ -193,7 +193,9 @@
   }
 
   function videoEl() {
-    const videos = Array.from(document.querySelectorAll("video")).filter(elementVisible);
+    const fullscreen = document.fullscreenElement;
+    if (fullscreen?.localName === "video") return elementVisible(fullscreen) ? fullscreen : null;
+    const videos = Array.from((fullscreen || document).querySelectorAll("video")).filter(elementVisible);
     return videos.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || null;
   }
 
@@ -287,7 +289,6 @@
       ui.phraseActive = true;
       showDict(selection.anchor, selection);
     });
-    document.documentElement.appendChild(ui.phraseButton);
     document.addEventListener("mouseup", onPhraseSelection);
     document.addEventListener("mousedown", (ev) => {
       if (ev.target === ui.phraseButton || ui.dict?.contains(ev.target)) return;
@@ -360,7 +361,7 @@
 
   function makeDraggable(handle, target, key) {
     handle.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0 || ev.target.closest("button, a, input, select, textarea")) return;
+      if (ui.fullscreenHost || ev.button !== 0 || ev.target.closest("button, a, input, select, textarea")) return;
       ev.preventDefault();
       const rect = target.getBoundingClientRect();
       const startX = ev.clientX;
@@ -408,7 +409,7 @@
   }
 
   function clampPanelPosition() {
-    if (!ui.panel?.isConnected) return;
+    if (ui.fullscreenHost || !ui.panel?.isConnected) return;
     const rect = ui.panel.getBoundingClientRect();
     const left = Math.min(Math.max(0, rect.left), Math.max(0, window.innerWidth - rect.width));
     const top = Math.min(Math.max(0, rect.top), Math.max(0, window.innerHeight - rect.height));
@@ -517,6 +518,7 @@
 
   function onTranscriptScroll() {
     const body = ui.panelBody;
+    if (!body.clientHeight) return;
     const previous = ui.panelScrollTop ?? body.scrollTop;
     ui.panelScrollTop = body.scrollTop;
     if (body.scrollTop < previous - 1) {
@@ -544,22 +546,44 @@
   function placeOverlay() {
     const video = videoEl();
     if (!video || !ui.root) return;
-    const rect = video.getBoundingClientRect();
-    if (rect.width < 120 || rect.height < 80) {
+    let { left, top, width, height } = video.getBoundingClientRect();
+    if (ui.splitFullscreen && video.videoWidth && video.videoHeight) {
+      // Align the learning captions with the picture inside the letterboxed video.
+      const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
+      left += (width - video.videoWidth * scale) / 2;
+      top += (height - video.videoHeight * scale) / 2;
+      width = video.videoWidth * scale;
+      height = video.videoHeight * scale;
+    }
+    if (width < 120 || height < 80) {
       ui.root.classList.add("lm-hidden");
       return;
     }
     if (!state.settings.enabled) return;
     ui.root.classList.remove("lm-hidden");
-    ui.root.style.left = `${Math.max(0, rect.left)}px`;
-    ui.root.style.top = `${Math.max(0, rect.top)}px`;
-    ui.root.style.width = `${Math.min(rect.width, window.innerWidth - Math.max(0, rect.left))}px`;
-    ui.root.style.height = `${Math.min(rect.height, window.innerHeight - Math.max(0, rect.top))}px`;
+    ui.root.style.left = `${Math.max(0, left)}px`;
+    ui.root.style.top = `${Math.max(0, top)}px`;
+    ui.root.style.width = `${Math.min(width, window.innerWidth - Math.max(0, left))}px`;
+    ui.root.style.height = `${Math.min(height, window.innerHeight - Math.max(0, top))}px`;
+  }
+
+  function syncFullscreen(host) {
+    const split = !!(host && state.settings.enabled && state.settings.panelOpen);
+    if (host === ui.fullscreenHost && split === ui.splitFullscreen) return false;
+    if (host !== ui.fullscreenHost) {
+      ui.fullscreenHost?.classList.remove("lm-prime-fullscreen", "lm-prime-split");
+      host?.classList.add("lm-prime-fullscreen");
+    }
+    host?.classList.toggle("lm-prime-split", split);
+    ui.fullscreenHost = host;
+    ui.splitFullscreen = split;
+    return true;
   }
 
   function mount() {
     const video = videoEl();
     if (!video) {
+      syncFullscreen(null);
       ui.shadow?.interrupt();
       for (const target of [ui.root, ui.toolbar, ui.panel]) target?.classList.add("lm-hidden");
       document.documentElement.classList.remove("lm-prime-captions");
@@ -568,14 +592,29 @@
     }
     ensureUi();
     const fullscreen = document.fullscreenElement;
-    const parent = fullscreen !== video && fullscreen?.contains(video) ? fullscreen : document.documentElement;
-    for (const element of [ui.root, ui.toolbar, ui.panel]) if (element.parentElement !== parent) parent.appendChild(element);
-    clampPanelPosition();
+    const host = fullscreen ? (fullscreen !== video ? fullscreen : null) : video.closest(".dv-player-fullscreen");
+    const previousScroll = ui.panelScrollTop ?? ui.panelBody.scrollTop;
+    const layoutChanged = syncFullscreen(host);
+    const parent = host || document.documentElement;
+    for (const element of [ui.root, ui.toolbar, ui.panel, ui.dict, ui.phraseButton]) {
+      if (element.parentElement !== parent) parent.appendChild(element);
+    }
     syncSettings();
+    clampPanelPosition();
     placeOverlay();
     if (ui.panelBody && !ui.panelBody.childElementCount) {
       renderPanel();
       renderCurrent();
+    }
+    if (layoutChanged) {
+      if (ui.panelBody.clientHeight) {
+        ui.panelBody.scrollTop = previousScroll;
+        ui.panelScrollTop = ui.panelBody.scrollTop;
+      }
+      followCurrentCue();
+      if (dictOpen()) placeDict(hoverWord);
+      ui.phraseButton.hidden = true;
+      ui.phraseSelection = null;
     }
   }
 
@@ -666,11 +705,13 @@
     hideDict();
     const cue = state.cues[Number(anchor.closest("[data-index]")?.dataset.index ?? state.activeIndex)];
     ui.phraseSelection = { ...selected, anchor, context: cue?.text || "" };
+    ui.phraseButton.classList.toggle("lm-prime-panel-popup", ui.panel.contains(anchor));
     ui.phraseButton.textContent = `查询词组：${selected.surface.length > 20 ? selected.surface.slice(0, 20) + "…" : selected.surface}`;
     ui.phraseButton.hidden = false;
     const rect = selection.getRangeAt(0).getBoundingClientRect();
     const button = ui.phraseButton.getBoundingClientRect();
-    ui.phraseButton.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - button.width - 8))}px`;
+    const right = ui.splitFullscreen && !ui.panel.contains(anchor) ? ui.panel.getBoundingClientRect().left : window.innerWidth;
+    ui.phraseButton.style.left = `${Math.max(8, Math.min(rect.left, right - button.width - 8))}px`;
     ui.phraseButton.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - button.height - 8))}px`;
   }
 
@@ -983,15 +1024,16 @@
   }
 
   function placeDict(anchor) {
+    const width = ui.splitFullscreen && !ui.panel.contains(anchor) ? ui.panel.getBoundingClientRect().left : window.innerWidth;
     if (typeof lmPlaceDictionary === "function") {
-      lmPlaceDictionary(ui.dict, anchor, { width: window.innerWidth, height: window.innerHeight });
+      lmPlaceDictionary(ui.dict, anchor, { width, height: window.innerHeight });
       return;
     }
     const word = anchor.getBoundingClientRect();
     const card = ui.dict.getBoundingClientRect();
     const margin = 8;
     let left = word.left;
-    if (left + card.width > window.innerWidth - margin) left = window.innerWidth - card.width - margin;
+    if (left + card.width > width - margin) left = width - card.width - margin;
     if (left < margin) left = margin;
     let top = word.bottom + 6;
     if (top + card.height > window.innerHeight - margin) top = Math.max(margin, word.top - card.height - 6);
@@ -1025,8 +1067,10 @@
     const cached = dictionarySession?.peek(query);
     const oldHeight = dictOpen() ? ui.dict.getBoundingClientRect().height : 0;
     delete ui.dict.dataset.anchorSide;
+    ui.dict.classList.toggle("lm-prime-panel-popup", ui.panel.contains(wordEl));
     ui.dict.classList.remove("lm-hidden");
-    if (ui.dict.parentElement !== document.documentElement) document.documentElement.appendChild(ui.dict);
+    const parent = ui.fullscreenHost || document.documentElement;
+    if (ui.dict.parentElement !== parent) parent.appendChild(ui.dict);
     ui.dict.scrollTop = 0;
     const preview = !cached && dictionarySession?.preview(query);
     ui.dict.dataset.preview = String(Boolean(preview && previewOnHover));

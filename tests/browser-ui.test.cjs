@@ -341,6 +341,45 @@ fixtureCheck('The separate Prime toolbar button can collapse the panel',p.ui.pan
 clickPrimeControl(transcript);await settleFixture();
 fixtureCheck('The transcript tab expands a collapsed panel',!p.ui.panel.classList.contains('lm-collapsed')&&p.ui.panelBody.querySelectorAll('.lm-cue').length===2);
 
+const host=document.getElementById('prime-player');
+const nativeButton=host.querySelector('button');
+Object.defineProperties(v,{videoWidth:{value:1920},videoHeight:{value:1080}});
+p.ui.panel.style.left='344px';
+p.ui.panel.style.top='142px';
+p.ui.panel.style.right='auto';
+host.classList.add('fixture-fullscreen');
+Object.defineProperty(document,'fullscreenElement',{configurable:true,value:host});
+document.dispatchEvent(new Event('fullscreenchange'));
+const rect=node=>node.getBoundingClientRect();
+const sidebar=p.ui.panel;
+const split=()=>Math.abs(rect(v).right-rect(sidebar).left)<1&&Math.abs(rect(sidebar).right-innerWidth)<1;
+fixtureCheck('Prime reserves a full-height sidebar outside the video',split()&&rect(sidebar).top===0&&Math.abs(rect(sidebar).bottom-innerHeight)<1);
+fixtureCheck('Prime preserves aspect ratio and centers the subtitles on the letterboxed picture',getComputedStyle(v).objectFit==='contain'&&Math.abs(rect(p.ui.root).height-rect(v).width*9/16)<1&&rect(p.ui.root).top>0);
+fixtureCheck('Prime native controls stay visible on the video side',rect(nativeButton).right<=rect(sidebar).left&&document.elementFromPoint(rect(nativeButton).left+4,rect(nativeButton).top+4)===nativeButton);
+clickPrimeControl(shadow);
+fixtureCheck('Shadowing uses the same reserved space in fullscreen',p.ui.panel.classList.contains('lm-shadow-open')&&split());
+clickPrimeControl(transcript);
+await p.showDict(sidebar.querySelector('.lm-word'));
+fixtureCheck('Fullscreen word cards remain visible inside the subtitle column',p.ui.dict.parentElement===host&&rect(p.ui.dict).left>=rect(sidebar).left&&rect(p.ui.dict).right<=innerWidth);
+p.hideDict();
+clickPrimeControl(p.ui.collapseButton);await settleFixture();
+fixtureCheck('Collapsing Prime restores full-width video and native controls',Math.abs(rect(v).width-innerWidth)<1&&rect(nativeButton).right>innerWidth-25&&getComputedStyle(sidebar).display==='none');
+clickPrimeControl(p.ui.toolbar.querySelector('button'));await settleFixture();
+fixtureCheck('Reopening the sidebar reserves room without reloading subtitle cues',split()&&p.ui.panelBody.querySelectorAll('.lm-cue').length===2);
+await chrome.storage.sync.set({enabled:false});await settleFixture();
+fixtureCheck('Disabling LinguaMate releases the space while remaining fullscreen',Math.abs(rect(v).width-innerWidth)<1&&p.ui.panel.classList.contains('lm-hidden'));
+await chrome.storage.sync.set({enabled:true});await settleFixture();
+fixtureCheck('Reenabling LinguaMate restores the fullscreen layout',split());
+host.classList.remove('fixture-fullscreen');
+delete document.fullscreenElement;
+document.dispatchEvent(new Event('fullscreenchange'));
+fixtureCheck('Exiting Prime fullscreen restores the video and the saved sidebar position',rect(v).width===800&&rect(sidebar).left===344&&rect(sidebar).top===142&&sidebar.parentElement===document.documentElement);
+host.classList.add('dv-player-fullscreen','fixture-fullscreen');
+p.mount();
+fixtureCheck('Prime also reserves space when its player supplies a page fullscreen class',split());
+host.classList.remove('dv-player-fullscreen','fixture-fullscreen');
+p.mount();
+fixtureCheck('Leaving page fullscreen releases the reserved space',!host.classList.contains('lm-prime-split')&&rect(v).width===800);
 
 `;
 
@@ -362,7 +401,7 @@ for (const platform of ["youtube", "prime"]) {
       const scripts = [bridge, shadowFixture, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "shadowing", "prime-manifest", "prime-timeline"].map((name) => source(`src/shared/${name}.js`)), content, finish];
       const player = platform === "youtube"
         ? '<div id="video-stage" style="position:relative;width:100vw;height:100vh"><div class="html5-video-player" style="position:relative"><div class="html5-video-container"><video style="width:800px;height:450px;left:50px"></video></div><div class="ytp-chrome-bottom" style="position:absolute;width:calc(100vw - 24px);left:12px;bottom:0"></div></div></div>'
-        : '<div class="html5-video-player"><video></video></div>';
+        : '<style>.fixture-fullscreen{position:fixed;inset:0}.fixture-fullscreen .scalingVideoContainer{transform:translateX(12px)}.fixture-fullscreen video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover}.fixture-fullscreen .webPlayerUIContainer{display:block}.webPlayerUIContainer{display:none;position:absolute;inset:0;width:100vw;pointer-events:none}.webPlayerUIContainer button{position:absolute;pointer-events:auto;right:10px;top:10px}</style><div id="prime-player"><div class="fixture-media" style="width:100vw"><div class="scalingVideoContainer"><video></video></div></div><div class="webPlayerUIContainer"><button type="button">Fullscreen</button></div></div>';
       const html = `<!doctype html><meta charset="utf-8"><title>pending</title><style>body{margin:0;background:#111}video{display:block;width:800px;height:450px}${source("src/content/youtube.css")}${source("src/content/prime.css")}${source("src/shared/shadowing.css")}</style>${player}${scripts.map((script) => `<script>${script.replace(/<\/script/gi, "<\\/script")}</script>`).join("")}`;
       const file = path.join(directory, `${platform}.html`);
       fs.writeFileSync(file, html, "utf8");

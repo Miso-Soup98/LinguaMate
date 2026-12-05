@@ -98,3 +98,77 @@ html.lm-prime-captions .atvwebplayersdk-captions-overlay {
 .lm-prime-panel.lm-collapsed .lm-mini-help {
   display: none;
 }
+
+.lm-prime-fullscreen > .lm-prime-panel,
+.lm-prime-fullscreen > .lm-prime-toolbar,
+.lm-prime-fullscreen > .lm-prime-panel .lm-panel-tabs {
+  cursor: auto;
+  touch-action: auto;
+}
+
+.lm-prime-fullscreen > .lm-prime-panel.lm-collapsed,
+.lm-prime-split > .lm-prime-toolbar {
+  display: none;
+}
+
+.lm-prime-fullscreen > .lm-prime-toolbar {
+  left: auto !important;
+  top: 76px !important;
+  right: 16px !important;
+}
+
+.lm-prime-fullscreen > .lm-prime-toolbar .lm-mini-help {
+  display: none;
+}
+
+/* The browser sizes the fullscreen element. Reserve space inside it so the
+   Prime player and its native controls stay in the fullscreen layer. */
+.lm-prime-split {
+  --lm-prime-sidebar: min(42vw, clamp(260px, 24vw, 400px));
+  --lm-prime-player-width: calc(100vw - var(--lm-prime-sidebar));
+}
+
+.lm-prime-split > .lm-prime-panel {
+  inset: 0 0 0 auto !important;
+  width: var(--lm-prime-sidebar);
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: #121a24;
+}
+
+.lm-prime-split > .lm-prime-panel .lm-panel-tabs {
+  flex-wrap: wrap;
+  touch-action: auto;
+}
+
+.lm-prime-split > .lm-prime-panel-popup {
+  max-width: calc(var(--lm-prime-sidebar) - 16px);
+}
+
+/* Prime can place the video and its controls in separate wrappers, with
+   inline sizes that refer to the original fullscreen viewport. */
+.lm-prime-split > :not(video):has(video),
+.lm-prime-split :is(.webPlayerUIContainer, .atvwebplayersdk-player-container) {
+  max-width: var(--lm-prime-player-width) !important;
+  left: 0 !important;
+}
+
+.lm-prime-split :is(.scalingVideoContainer, .scalingVideoContainerBottom) {
+  transform: none !important;
+}
+
+.lm-prime-split video {
+  position: fixed !important;
+  inset: 0 auto auto 0 !important;
+  box-sizing: border-box;
+  width: var(--lm-prime-player-width) !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  transform: none !important;
+  object-fit: contain !important;
+  object-position: center !important;
+}
