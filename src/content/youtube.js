@@ -258,8 +258,10 @@
         <button data-tab="subs" class="active">字幕</button>
         <button data-tab="words">生词</button>
         <button data-tab="learn">学习</button>
+        ${typeof lmShadowing !== "undefined" ? '<button type="button" data-tab="shadow" data-shadow-tab>跟读</button>' : ""}
       </div>
       <div class="lm-panel-body" id="lm-panel-body" tabindex="0" aria-label="侧栏列表"></div>
+      <section class="lm-shadowing" hidden></section>
       <div class="lm-transcript-tools" hidden>
         <button type="button" id="lm-return-current">回到当前字幕</button>
       </div>
@@ -267,6 +269,22 @@
     `;
     ui.panel = panel;
     ui.panelBody = $("#lm-panel-body", panel);
+    if (typeof lmShadowing !== "undefined") ui.shadow = lmShadowing.create($(".lm-shadowing", panel), {
+      read() {
+        const video = videoEl();
+        const id = currentVideoId();
+        return {
+          key: id, lang: state.learningTrack?.languageCode || state.settings.learningLang,
+          cues: state.videoId && state.videoId !== id ? [] : state.cues, translation: index => state.nativeCues[index]?.text || "",
+          time: (video?.currentTime || 0) * 1000, video,
+          blocked: !!video?.closest(".ad-showing, .ad-interrupting"),
+          enabled: state.settings.enabled && state.settings.panelOpen
+        };
+      },
+      mediaTime: ms => ms,
+      blind: hidden => document.documentElement.classList.toggle("lm-shadow-blind", hidden),
+      send
+    });
     ui.transcriptTools = $(".lm-transcript-tools", panel);
     $("#lm-return-current", panel).addEventListener("click", returnToCurrentCue);
     ui.panelBody.addEventListener("scroll", onTranscriptScroll);
@@ -280,6 +298,13 @@
       surface.addEventListener("mouseout", onWordLeave);
     }
     panel.addEventListener("click", (ev) => {
+      const practice = ev.target.closest("[data-shadow-cue]");
+      if (practice) {
+        state.tab = "shadow";
+        renderPanel(Number(practice.dataset.shadowCue));
+        hideDict();
+        return;
+      }
       const action = ev.target.closest("[data-caption-action]");
       if (action) {
         ev.stopPropagation();
@@ -344,6 +369,7 @@
   function mountUi() {
     if (!currentVideoId()) {
       clearAudioReview();
+      ui.shadow?.reset();
       if (typeof lmYoutubeAudio !== "undefined") lmYoutubeAudio.stop();
       invalidateJapaneseLines(ui.root);
       placePanel();
@@ -492,6 +518,7 @@
     ui.learningLine.style.fontSize = `${state.settings.fontSize}px`;
     ui.nativeLine.style.fontSize = `${Math.max(14, state.settings.fontSize - 4)}px`;
     ui.root.classList.toggle("lm-hidden", !state.settings.enabled);
+    if (!state.settings.enabled || !state.settings.panelOpen) ui.shadow?.hide();
     if (!state.settings.enabled && ui.phraseQuery) ui.phraseQuery.hidden = true;
     if (ui.panel) ui.panel.classList.toggle("lm-hidden", !state.settings.enabled || !state.settings.panelOpen);
     const video = videoEl();
@@ -539,7 +566,7 @@
     placePanel();
     applyCaptionVisibility();
     renderCurrent();
-    if (state.tab === "subs") renderTranscript();
+    if (state.tab === "subs" || state.tab === "shadow") renderPanel();
     lmNotify("设置已保存");
     return true;
   }
@@ -1286,7 +1313,7 @@
     if (current && state.followTranscript) revealTranscriptCue(idx);
   }
 
-  function renderPanel() {
+  function renderPanel(shadowIndex) {
     if (!ui.panel) return;
     if (state.tab !== "subs") {
       translationObserver?.disconnect();
@@ -1295,6 +1322,11 @@
     ui.panel.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === state.tab);
     });
+    ui.panel.classList.toggle("lm-shadow-open", state.tab === "shadow");
+    if (state.tab === "shadow" && state.settings.enabled && state.settings.panelOpen) {
+      clearAudioReview();
+      ui.shadow?.show(shadowIndex);
+    } else ui.shadow?.hide();
     if (state.tab === "subs") renderTranscript();
     if (state.tab === "words") renderWordsTab();
     if (state.tab === "learn") renderLearnTab();
@@ -1347,6 +1379,15 @@
       const time = document.createElement("div");
       time.className = "lm-cue-time";
       time.textContent = formatTime(cue.start);
+      if (ui.shadow && lmShadowing.supported(state.learningTrack?.languageCode || state.settings.learningLang)) {
+        const practice = document.createElement("button");
+        practice.type = "button";
+        practice.dataset.shadowCue = String(i);
+        practice.textContent = "跟读";
+        practice.setAttribute("aria-label", "跟读 " + time.textContent + " 这句");
+        row.classList.add("lm-shadow-cue-row");
+        row.append(practice);
+      }
       const learning = document.createElement("div");
       learning.className = "lm-cue-learning";
       renderWords(learning, cue.text, state.settings.learningLang, true, cue.audioTokens);
@@ -1577,6 +1618,7 @@
   function seekTo(ms, play) {
     const video = videoEl();
     if (!video) return;
+    ui.shadow?.interrupt();
     playbackProgress?.skip();
     video.currentTime = Math.max(0, ms / 1000 + 0.01);
     state.lastTickMs = null;
@@ -2073,10 +2115,11 @@
     const video = videoEl();
     if (!video) return;
     if (hasBooted && playbackProgress) playbackProgress.observe(video, currentVideoId());
+    ui.shadow?.refresh();
     const ms = video.currentTime * 1000;
     const previous = state.cues[state.activeIndex];
     const elapsed = state.lastTickMs === null ? Infinity : ms - state.lastTickMs;
-    if (state.settings.autoPause && !audioReview?.replaying && !video.seeking && !state.peeking && !video.paused && previous && elapsed >= 0 && elapsed <= 1000 && state.lastTickMs < previous.end && ms >= previous.end) video.pause();
+    if (state.settings.autoPause && !ui.shadow?.active() && !audioReview?.replaying && !video.seeking && !state.peeking && !video.paused && previous && elapsed >= 0 && elapsed <= 1000 && state.lastTickMs < previous.end && ms >= previous.end) video.pause();
     state.lastTickMs = ms;
     if (currentIndex(ms) !== state.activeIndex) renderCurrent();
   }
@@ -2087,7 +2130,7 @@
   }
 
   function onKeyDown(ev) {
-    if (ev.key === "Escape") { hideDict(); if (ui.phraseQuery) ui.phraseQuery.hidden = true; return; }
+    if (ev.key === "Escape") { ui.shadow?.interrupt(); hideDict(); if (ui.phraseQuery) ui.phraseQuery.hidden = true; return; }
     if (!state.settings.enabled || ev.ctrlKey || ev.altKey || ev.metaKey || isTyping(ev.target)) return;
     const key = ev.key.toLowerCase();
     if (/^(?:[0-9]|arrowleft|arrowright|j|l|home|end)$/.test(key)) playbackProgress?.skip();
@@ -2222,7 +2265,7 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "sync" && changes) refreshStore().then(applyStoredState);
-    if (area === "local") refreshStore().then((result) => {
+    if (area === "local" && (changes.vocab || changes.known)) refreshStore().then((result) => {
       // Applied through the same path as sync changes so a newer vocabulary
       // refresh cannot swallow an in-flight language or enable/disable update.
       applyStoredState(result);
@@ -2230,7 +2273,10 @@
     });
   });
 
+  window.addEventListener("pagehide", () => ui.shadow?.reset());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) ui.shadow?.interrupt(); });
   document.addEventListener("yt-navigate-start", () => {
+    ui.shadow?.reset();
     clearAudioReview();
     if (typeof lmYoutubeAudio !== "undefined") lmYoutubeAudio.stop();
   });

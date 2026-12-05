@@ -27,6 +27,17 @@ A Chrome extension for learning languages on YouTube and Amazon Prime Video with
 - 完整 JSON 备份与恢复，保留词条、掌握记录和复习进度；支持合并或确认后替换
 - 任意网页：右键「用语伴查阅」或「用语伴阅读」
 
+### 影子跟读（1.16.0）
+
+在 YouTube 或 Prime Video 播放英语或日语音轨，并为语伴选择同语言字幕。点侧栏的「跟读」可从播放位置选句，也可以点任意字幕行上的「跟读」。
+
+1. 先点「听原声」熟悉节奏，再选这一句或连续 2–3 句。片段最长 18 秒。
+2. **同步跟读**在原声开始时跟着开口，尽量只落后几个音。**听后复述**先播放原声，再暂停画面留出说话时间，可以点「说完了」提前结束该轮。
+3. 可选原速或慢速、练习轮数和字幕提示。日语可加假名注音。建议先看字慢练，再用原速和「开口时隐藏」复练。
+4. 勾选「录制我的声音」后，首次使用需给语伴授权麦克风。戴耳机可以减少原声串进录音。每轮可回听、下载或删除，也可以用「原声 → 我的录音」连续对照。切换视频前，可以下载想保留的录音。
+
+录音在本机处理，留在当前视频页。插播广告时本轮练习会停止，等正片恢复后可以重练。离开练习面板或按 Esc 可停止练习。
+
 ### YouTube 日语原声校对（1.14.0）
 
 播放日语音轨并打开语伴的日语字幕栏，点击顶部的「开启原声校对」。播放过目标句后，点击该行的「原声校对本句」。如果还没录全，点击「重播本句并校对」即可补录。支持最长 18 秒的字幕。
@@ -118,6 +129,9 @@ A Chrome extension for learning languages on YouTube and Amazon Prime Video with
 - YouTube、翻译接口和词典接口：拉取字幕、词义和读音
 
 ## English
+
+**Shadowing on YouTube and Prime Video.** Open Shadowing in the sidebar or on an English or Japanese caption. Choose a short segment, listen to the original, then shadow in sync or repeat after playback pauses. You can change speed, rounds, caption hints and Japanese reading aids. Optional recordings stay on-device and can be replayed against the source, downloaded or deleted.
+
 
 On Japanese YouTube captions, enable audio review in the transcript and select a sentence to compare its subtitle, local transcription and spoken kana. The first review downloads approximately 440 MB of model data. Clips are processed on-device. Changes apply to the current viewing session and can be undone.
 

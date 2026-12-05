@@ -1,0 +1,6 @@
+html { color-scheme: dark; background: #101821; color: #eef4f8; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+main { max-width: 31rem; margin: min(12vh, 6rem) auto; padding: 1.5rem; line-height: 1.6; }
+h1 { font-size: 1.55rem; }
+button { padding: .6rem .9rem; border-radius: .55rem; border: 1px solid #516577; color: inherit; background: #1b2a37; cursor: pointer; font: inherit; }
+#allow { background: #0c554d; border-color: #248278; }
+#status { color: #a9c6d2; }

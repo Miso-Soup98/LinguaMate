@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "description": "__MSG_extDesc__",
-  "version": "1.15.1",
+  "version": "1.16.0",
   "default_locale": "zh_CN",
   "action": {
     "default_title": "__MSG_extName__",
@@ -88,12 +88,14 @@
         "src/shared/japanese-client.js",
         "src/shared/vocab-button.js",
         "src/shared/word-card.js",
+        "src/shared/shadowing-mic.js",
+        "src/shared/shadowing.js",
         "src/shared/dict-session.js",
         "src/content/youtube-audio.js",
         "src/content/youtube-progress.js",
         "src/content/youtube.js"
       ],
-      "css": ["src/content/youtube.css"],
+      "css": ["src/content/youtube.css", "src/shared/shadowing.css"],
       "run_at": "document_idle"
     },
     {
@@ -125,12 +127,14 @@
         "src/shared/japanese-client.js",
         "src/shared/vocab-button.js",
         "src/shared/word-card.js",
+        "src/shared/shadowing-mic.js",
+        "src/shared/shadowing.js",
         "src/shared/dict-session.js",
         "src/shared/prime-manifest.js",
         "src/shared/prime-timeline.js",
         "src/content/prime.js"
       ],
-      "css": ["src/content/youtube.css", "src/content/prime.css"],
+      "css": ["src/content/youtube.css", "src/content/prime.css", "src/shared/shadowing.css"],
       "run_at": "document_idle"
     }
   ]

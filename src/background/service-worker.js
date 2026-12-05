@@ -1,5 +1,5 @@
 if (typeof importScripts === "function") {
-  importScripts("../vendor/kuromoji/kuromoji.js", "../shared/japanese.js", "japanese-service.js");
+  importScripts("../vendor/kuromoji/kuromoji.js", "../shared/japanese.js", "../shared/shadowing-origin.js", "japanese-service.js");
 }
 
 const DEFAULTS = {
@@ -87,11 +87,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 let creatingAudioPage;
-async function prepareAudioPage(sender) {
-  if (!sender.tab || sender.frameId !== 0 || !/^https:\/\/(?:www\.|m\.)?youtube\.com\//.test(sender.url || "")) throw new Error("请在 YouTube 视频页使用原声校对");
+async function prepareAudioPage() {
   const url = chrome.runtime.getURL("src/audio/offscreen.html");
   if (!(await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [url] })).length) {
-    creatingAudioPage ||= chrome.offscreen.createDocument({ url, reasons: ["WORKERS"], justification: "在本机处理用户选中的日语字幕音频" })
+    creatingAudioPage ||= chrome.offscreen.createDocument({ url, reasons: ["WORKERS", "USER_MEDIA"], justification: "在本机处理日语字幕音频和影子跟读录音" })
       .finally(() => { creatingAudioPage = null; });
     await creatingAudioPage;
   }
@@ -99,8 +98,17 @@ async function prepareAudioPage(sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type === "LM_AUDIO_PREPARE") {
-    prepareAudioPage(sender).then(sendResponse, error => sendResponse({ ok: false, error: error.message }));
+  if (["LM_AUDIO_PREPARE", "LM_SHADOW_PREPARE", "LM_SHADOW_PERMISSION"].includes(message?.type)) {
+    (async () => {
+      if (message.type === "LM_AUDIO_PREPARE") {
+        if (!sender?.tab || sender.frameId !== 0 || !/^https:\/\/(?:www\.|m\.)?youtube\.com\//.test(sender.url || "")) throw new Error("请在 YouTube 视频页使用原声校对");
+      } else if (!lmShadowSender(sender)) {
+        throw new Error("请在 YouTube 或 Prime Video 播放页使用录音");
+      }
+      if (message.type !== "LM_SHADOW_PERMISSION") return prepareAudioPage();
+      await chrome.tabs.create({ url: chrome.runtime.getURL("src/audio/microphone.html"), openerTabId: sender.tab.id });
+      return { ok: true };
+    })().then(sendResponse, error => sendResponse({ ok: false, error: error.message }));
     return true;
   }
   handleMessage(message)

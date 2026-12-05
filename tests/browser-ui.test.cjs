@@ -111,6 +111,24 @@ window.checkWordInteraction = async (platform, label) => {
 };
 `;
 
+const shadowFixture = `
+window.shadowClock = function(video) {
+  let clock = performance.now();
+  let tick;
+  Object.defineProperty(performance, "now", { configurable: true, value: () => clock });
+  window.setInterval = (callback, ms) => { if (ms === 70) tick = callback; return 101; };
+  window.clearInterval = id => { if (id === 101) tick = null; };
+  Object.defineProperty(video, "duration", {value: 130});
+  Object.defineProperty(video, "readyState", {value: 4});
+  return async (elapsed, time = video.currentTime) => {
+    clock += elapsed;
+    video.currentTime = time;
+    tick?.();
+    await settleFixture();
+  };
+};
+`;
+
 const youtubeCheck = `
 const y = fixture;
 y.ensureUi();
@@ -223,6 +241,28 @@ fixtureCheck('Return to current during a subtitle gap reveals the last cue witho
 y.ui.panel.querySelector('[data-tab="words"]').click();
 fixtureCheck('Return to current is specific to the transcript tab',returnButton.parentElement.hidden);
 delete document.fullscreenElement;
+const shadowStep=shadowClock(v);
+y.state.settings.learningLang='en';y.state.learningTrack={languageCode:'en'};y.state.cues=[
+  {start:40000,end:41700,text:'First English sentence.'},
+  {start:42100,end:43500,text:'Next English sentence.'}];
+y.state.tab='subs';y.renderPanel();
+y.ui.panel.querySelector('[data-shadow-cue="0"]').click();
+const lab=name=>y.ui.panel.querySelector('[data-shadow="'+name+'"]');
+fixtureCheck('A transcript row opens the correct shadowing segment',y.state.tab==='shadow'&&lab('cue').textContent==='First English sentence.');
+lab('count').value='2';lab('count').dispatchEvent(new Event('change',{bubbles:true}));
+fixtureCheck('English practice can include adjoining cues',lab('cue').textContent.includes('Next English sentence.'));
+lab('count').value='1';lab('count').dispatchEvent(new Event('change',{bubbles:true}));
+lab('rounds').value='1';lab('captions').value='hidden';
+v.playbackRate=1.25;
+lab('start').click();
+fixtureCheck('Shadowing countdown hides the overlay and uses the chosen practice speed',lab('cue').hidden&&document.documentElement.classList.contains('lm-shadow-blind')&&v.playbackRate===.8);
+await shadowStep(1800);await shadowStep(75);
+fixtureCheck('Simultaneous shadowing starts at the selected cue and asks the learner to speak',!v.paused&&Math.abs(v.currentTime-39.82)<.01&&lab('status').textContent.includes('开口'));
+await shadowStep(1800,41.7);
+fixtureCheck('Shadowing stops at the segment boundary and restores the previous playback speed',v.paused&&v.playbackRate===1.25&&!lab('cue').hidden&&lab('status').textContent.includes('已完成 1 轮'));
+y.ui.panel.querySelector('[data-tab="subs"]').click();
+fixtureCheck('Switching back preserves the subtitle tab and removes the training view',!y.ui.panel.classList.contains('lm-shadow-open')&&y.ui.panel.querySelector('.lm-shadowing').hidden);
+
 
 `;
 
@@ -252,6 +292,31 @@ p.applyTrack('WEBVTT\nLanguage: ja\n\n00:00.000 --> 00:03.000\n日本語の字�
 await p.showDict(p.ui.learningLine.querySelector('.lm-word'));await p.ui.vocabButton.ready;
 fixtureCheck('Prime non-English cards use the selected-language pronunciation control',!!p.ui.dict.querySelector('[data-accent="read"]')&&!p.ui.dict.querySelector('[data-accent="us"]'));
 fixtureCheck('Prime panel remains inside the viewport',p.ui.panel.getBoundingClientRect().bottom<=innerHeight+1);
+const shadowStep=shadowClock(v);
+p.hideDict();
+p.applyTrack('WEBVTT\nLanguage: ja\n\n00:00.000 --> 00:00.900\n先に聞いてください。\n\n00:03.000 --> 00:04.600\n声に出して練習します。');
+p.playback.timeline.setBreaks([{start:1000,end:2000}]);
+p.ui.panel.querySelector('[data-shadow-cue="1"]').click();
+const lab=name=>p.ui.panel.querySelector('[data-shadow="'+name+'"]');
+fixtureCheck('Prime offers Japanese text and optional furigana in the practice panel',lab('cue').lang==='ja'&&lab('cue').textContent==='声に出して練習します。'&&!lab('reading').hidden);
+lab('mode').value='repeat';lab('rounds').value='1';lab('start').click();
+await shadowStep(1800);await shadowStep(75);
+fixtureCheck('Prime maps the selected programme segment across a known ad break',!v.paused&&Math.abs(v.currentTime-3.82)<.01);
+const ad=document.createElement('span');ad.className='atvwebplayersdk-adtimeindicator-text';ad.textContent='広告 0:11';document.body.append(ad);
+await shadowStep(320);
+fixtureCheck('An ad interrupts Prime practice without stopping the ad player',!v.paused&&lab('start').disabled&&!!lab('status').textContent.includes('广告'));
+ad.remove();
+p.onTick();
+await shadowStep(450,4.5);p.onTick();
+fixtureCheck('Prime offers to retry the interrupted round after the ad',!lab('start').disabled&&lab('start').textContent.includes('重练'));
+lab('start').click();
+await shadowStep(1800);await shadowStep(75);await shadowStep(1850,5.6);
+fixtureCheck('Listen-and-repeat pauses the video for speaking',v.paused);
+await shadowStep(1800);
+fixtureCheck('Listen-and-repeat opens a separate speaking window with the video paused',v.paused&&lab('status').textContent.includes('现在复述'));
+await shadowStep(3700);
+fixtureCheck('Prime completes the listen-and-repeat round',v.paused&&lab('status').textContent.includes('已完成 1 轮'));
+
 `;
 
 for (const platform of ["youtube", "prime"]) {
@@ -261,19 +326,19 @@ for (const platform of ["youtube", "prime"]) {
     try {
       let content = source(`src/content/${platform}.js`);
       const expose = platform === "prime"
-        ? "window.fixture={state,ui,mount,applyTrack,renderCurrent,showDict,hideDict,togglePanel};"
-        : "window.fixture={state,ui,ensureUi,renderTranscript,renderCurrent,showDict,hideDict,persist,onTick,replacePageRequest(fn){requestPage=fn;}};";
+        ? "window.fixture={state,ui,mount,applyTrack,renderCurrent,showDict,hideDict,togglePanel,onTick,playback};"
+        : "window.fixture={state,ui,ensureUi,renderPanel,renderTranscript,renderCurrent,showDict,hideDict,persist,onTick,replacePageRequest(fn){requestPage=fn;}};";
       content = platform === "prime" ? content.replace("  boot();", expose)
         : content.replace('  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);\n  else boot();', expose);
       const checks = platform === "prime" ? primeCheck : youtubeCheck;
       const finish = `
       (async()=>{try{${checks}\n document.title='LM_BROWSER_RESULT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:true,checks:fixtureResults}))));}
       catch(error){document.title='LM_BROWSER_RESULT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:false,error:error.stack,checks:fixtureResults}))));}})();`;
-      const scripts = [bridge, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "prime-manifest", "prime-timeline"].map((name) => source(`src/shared/${name}.js`)), content, finish];
+      const scripts = [bridge, shadowFixture, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "shadowing", "prime-manifest", "prime-timeline"].map((name) => source(`src/shared/${name}.js`)), content, finish];
       const player = platform === "youtube"
         ? '<div id="video-stage" style="position:relative;width:100vw;height:100vh"><div class="html5-video-player" style="position:relative"><div class="html5-video-container"><video style="width:800px;height:450px;left:50px"></video></div><div class="ytp-chrome-bottom" style="position:absolute;width:calc(100vw - 24px);left:12px;bottom:0"></div></div></div>'
         : '<div class="html5-video-player"><video></video></div>';
-      const html = `<!doctype html><meta charset="utf-8"><title>pending</title><style>body{margin:0;background:#111}video{display:block;width:800px;height:450px}${source("src/content/youtube.css")}${source("src/content/prime.css")}</style>${player}${scripts.map((script) => `<script>${script.replace(/<\/script/gi, "<\\/script")}</script>`).join("")}`;
+      const html = `<!doctype html><meta charset="utf-8"><title>pending</title><style>body{margin:0;background:#111}video{display:block;width:800px;height:450px}${source("src/content/youtube.css")}${source("src/content/prime.css")}${source("src/shared/shadowing.css")}</style>${player}${scripts.map((script) => `<script>${script.replace(/<\/script/gi, "<\\/script")}</script>`).join("")}`;
       const file = path.join(directory, `${platform}.html`);
       fs.writeFileSync(file, html, "utf8");
       const output = execFileSync(chrome, ["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", `--user-data-dir=${path.join(directory, "profile")}`, "--window-size=1280,900", "--virtual-time-budget=5000", "--dump-dom", pathToFileURL(file).href + "?v=fixture"], { encoding: "utf8", timeout: 35000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
