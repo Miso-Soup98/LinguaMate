@@ -126,6 +126,55 @@ test("戦い in 戦い抜いた uses the fighting verb for both ruby and the con
   assert.equal(noun.lemma, "戦い");
 });
 
+test("written predicate evidence corrects corrupt IPADIC readings across inflections and word cards", async () => {
+  const { service, reads } = harness();
+  for (const [surface, lemma, reading, baseReading] of [
+    ["ぶっ殺す", "ぶっ殺す", "ぶっころす", "ぶっころす"],
+    ["ぶっ殺してやる", "ぶっ殺す", "ぶっころしてやる", "ぶっころす"],
+    ["ぶっ殺さなかった", "ぶっ殺す", "ぶっころさなかった", "ぶっころす"],
+    ["ぶっ殺された", "ぶっ殺す", "ぶっころされた", "ぶっころす"],
+    ["ぶっ殺そう", "ぶっ殺す", "ぶっころそう", "ぶっころす"],
+    ["聞き捨てた", "聞き捨てる", "ききすてた", "ききすてる"],
+    ["預けました", "預ける", "あずけました", "あずける"],
+    ["ぶっ飛ばしてやる", "ぶっ飛ばす", "ぶっとばしてやる", "ぶっとばす"],
+    ["えり分けた", "えり分ける", "えりわけた", "えりわける"]
+  ]) {
+    const sentence = `「${surface}」。`;
+    const units = await service.analyze(sentence);
+    assert.equal(units.map(unit => unit.surface).join(""), sentence);
+    const unit = units.find(unit => unit.surface === surface);
+    assert.ok(unit, surface);
+    assert.equal(unit.lemma, lemma, surface);
+    assert.equal(unit.reading, reading, surface);
+    assert.equal(unit.baseReading, baseReading, surface);
+  }
+  assert.equal(reads.filter(url => url.endsWith("predicate-readings.json.gz")).length, 1);
+  assert.equal(reads.filter(url => /extended\/\d+/.test(url)).length, 0, "analysis does not fetch definition shards");
+
+  const sentence = "台詞は「ぶっ殺してやる」だった。";
+  const group = (await service.analyze(sentence)).find(unit => unit.lemma === "ぶっ殺す");
+  const card = await service.lookup(group.surface, "en", sentence, { start: group.start }, true);
+  assert.equal(card.dictionaryMatched, true);
+  assert.equal(card.japanese.reading, "ぶっころしてやる");
+  assert.equal(card.phonetic, "ぶっころす");
+  assert.equal(card.pronunciation.speechText, "ぶっころす");
+  const component = await service.lookup("ぶっ殺し", "en", sentence, {
+    groupStart: group.start, groupSurface: group.surface, partIndex: 0
+  }, true);
+  assert.equal(component.japanese.reading, "ぶっころし");
+});
+
+test("raw IPADIC alternatives cannot reintroduce a rejected reading through audio or a stale hint", async () => {
+  const { service } = harness();
+  const sentence = "ぶっ殺してやる。";
+  assert.equal(await service.audioReadings(sentence, "ぶっとばしてやる"), null);
+  const card = await service.lookup("ぶっ殺してやる", "en", sentence, {
+    start: 0, audioReading: true, reading: "ぶっとばしてやる"
+  }, true);
+  assert.equal(card.japanese.reading, "ぶっころしてやる");
+  assert.equal(card.pronunciation.kana, "ぶっころす");
+});
+
 test("whole dictionary expressions select different readings of the same glyph in inflected sentences", async () => {
   const { service, reads } = harness();
   for (const [sentence, word, reading] of [

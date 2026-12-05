@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import pathlib
+import re
 import tarfile
 import unicodedata
 import urllib.request
@@ -47,6 +48,7 @@ def main():
         full = json.load(tar.extractfile(member))
     shards = [{} for _ in range(BUCKETS)]
     readings_by_form = {}
+    predicates = {"verbs": {}, "adjectives": {}}
     for row in full["words"]:
         entry = {"id": row["id"], "k": [x["text"] for x in row["kanji"]],
                  "r": [{"t": x["text"], "a": x["appliesToKanji"]} for x in row["kana"]],
@@ -57,6 +59,16 @@ def main():
             shards[index][entry["id"]] = entry
         for form in entry["k"]:
             han = sum("一" <= c <= "鿿" or c in "々ヶヵ" for c in form)
+            if han:
+                for category, pattern in [("verbs", r"v(?:1|2|4|5|k|n|r|s|z|u)"), ("adjectives", r"adj-i(?:x|$)")]:
+                    for reading in entry["r"]:
+                        if ("*" in reading["a"] or form in reading["a"]) and any(
+                            any(re.match(pattern, tag) for tag in sense["p"])
+                            and ("*" in sense["k"] or form in sense["k"])
+                            and ("*" in sense["r"] or reading["t"] in sense["r"])
+                            for sense in entry["s"]
+                        ):
+                            predicates[category].setdefault(form, set()).add(key(reading["t"]))
             noun_compound = 2 <= len(form) <= 16 and han == len(form)
             expression = han >= 2 and han < len(form) <= 24 and any("ぁ" <= c <= "ゖ" for c in form)
             if not noun_compound and not expression:
@@ -76,10 +88,14 @@ def main():
     for i, entries in enumerate(shards):
         save(f"{i:02d}.json.gz", {"date": full["dictDate"], "tags": full["tags"], "words": list(entries.values())})
     save("compounds.json.gz", {form: sorted(readings) for form, readings in sorted(readings_by_form.items())})
+    save("predicate-readings.json.gz", {
+        category: {form: min(readings) for form, readings in sorted(forms.items()) if len(readings) == 1}
+        for category, forms in predicates.items()
+    })
     metadata = {"source": "JMdict / EDRDG", "distribution": "scriptin/jmdict-simplified",
                 "url": URL, "archiveSha256": digest, "dataDate": full["dictDate"],
                 "entries": len(full["words"]), "license": "CC-BY-SA-4.0", "buckets": BUCKETS,
-                "modification": "Full English entries; hashed lookup shards; exact written noun and mixed-script expression reading index; retains reading and sense restrictions",
+                "modification": "Full English entries; hashed lookup shards; written noun and mixed-script expression reading index; unambiguous written predicate reading index; retains reading and sense restrictions",
                 "outputSha256": hashes}
     (directory / "SOURCE.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"entries": len(full["words"]), "indexedForms": len(readings_by_form), "sha256": digest,

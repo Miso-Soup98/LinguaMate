@@ -8,25 +8,29 @@
   const lexical = (token) => /^(動詞|形容詞)$/.test(token.pos);
   const normalized = (value) => String(value || "").normalize("NFC").trim();
 
-  function baseReading(token) {
-    const explicit = kana(token.basic_reading || token.baseReading);
-    if (explicit) return explicit;
-    const surface = clean(token.surface_form);
-    const lemma = clean(token.basic_form) || surface;
-    const reading = kana(token.reading);
+  function projectReading(surface, target, reading, conjugation) {
     if (!reading) return "";
-    if (surface === lemma) return reading;
-    if (/^(カ変|サ変|ラ変)/.test(clean(token.conjugated_type))) return "";
-    // An inflected kana ending can be replaced only when the shared written
-    // stem and dictionary reading agree. No kanji pronunciation is invented.
+    if (surface === target) return reading;
+    if (/^(カ変|サ変|ラ変)/.test(clean(conjugation))) return "";
     let shared = 0;
-    while (shared < surface.length && surface[shared] === lemma[shared]) shared += 1;
+    while (shared < surface.length && surface[shared] === target[shared]) shared += 1;
     const from = kana(surface.slice(shared));
-    const to = kana(lemma.slice(shared));
+    const to = kana(target.slice(shared));
     if (shared > 0 && (!from || isKana(from)) && (!to || isKana(to)) && reading.endsWith(from)) {
       return reading.slice(0, from ? -from.length : undefined) + to;
     }
     return "";
+  }
+
+  function baseReading(token) {
+    const explicit = kana(token.basic_reading || token.baseReading);
+    if (explicit) return explicit;
+    const surface = clean(token.surface_form);
+    return projectReading(surface, clean(token.basic_form) || surface, kana(token.reading), token.conjugated_type);
+  }
+
+  function inflectedReading(token, lemmaReading) {
+    return projectReading(clean(token.basic_form), clean(token.surface_form), kana(lemmaReading), token.conjugated_type);
   }
 
   function part(token) {
@@ -34,6 +38,7 @@
       surface: clean(token.surface_form), lemma: clean(token.basic_form) || clean(token.surface_form),
       reading: kana(token.reading), baseReading: baseReading(token),
       ...(token.otherReadings?.length ? { otherReadings: token.otherReadings } : {}),
+      ...(token.correctedReading ? { correctedReading: true } : {}),
       pos: clean(token.pos), posDetail: [token.pos_detail_1, token.pos_detail_2, token.pos_detail_3].map(clean).filter(Boolean),
       type: clean(token.conjugated_type), form: clean(token.conjugated_form),
       known: token.word_type !== "UNKNOWN"
@@ -205,7 +210,7 @@
   }
 
   globalThis.lmJapanese = Object.freeze({
-    analyzeTokens, termKey, moras, baseReading, toHiragana: kana, isJapanese: japanese,
+    analyzeTokens, termKey, moras, baseReading, inflectedReading, toHiragana: kana, isJapanese: japanese,
     lookupForm: (value) => normalized(typeof value === "string" ? value : value && (value.lemma || value.surface || value.text)),
     conjugationLabel: (value) => value && value.conjugation ? value.conjugation.labels.join(" · ") : ""
   });
