@@ -316,6 +316,31 @@ await shadowStep(1800);
 fixtureCheck('Listen-and-repeat opens a separate speaking window with the video paused',v.paused&&lab('status').textContent.includes('现在复述'));
 await shadowStep(3700);
 fixtureCheck('Prime completes the listen-and-repeat round',v.paused&&lab('status').textContent.includes('已完成 1 轮'));
+function clickPrimeControl(button) {
+  const bounds=button.getBoundingClientRect();
+  const hit=document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  fixtureCheck(button.textContent+' is reachable without the other Prime controls covering it',hit===button||button.contains(hit));
+  const pressed=new PointerEvent('pointerdown',{bubbles:true,cancelable:true,button:0,pointerId:51});
+  button.dispatchEvent(pressed);
+  fixtureCheck(button.textContent+' keeps its click instead of starting a drag',!pressed.defaultPrevented);
+  button.click();
+}
+const transcript=p.ui.panel.querySelector('[data-act="transcript"]');
+const shadow=p.ui.panel.querySelector('[data-act="shadow"]');
+clickPrimeControl(transcript);
+fixtureCheck('Prime switches back from shadowing to the loaded transcript',transcript.getAttribute('aria-pressed')==='true'&&!p.ui.panel.classList.contains('lm-shadow-open')&&getComputedStyle(p.ui.panelBody).display!=='none'&&p.ui.panelBody.querySelectorAll('.lm-cue').length===2);
+clickPrimeControl(transcript);
+fixtureCheck('Pressing the active transcript tab keeps the sidebar expanded',!p.ui.panel.classList.contains('lm-collapsed'));
+clickPrimeControl(shadow);
+lab('start').click();
+fixtureCheck('Prime starts a practice session before testing the return button',p.ui.shadow.active());
+clickPrimeControl(transcript);
+fixtureCheck('Returning to the transcript stops an active practice session and clears blind captions',!p.ui.shadow.active()&&!document.documentElement.classList.contains('lm-shadow-blind'));
+clickPrimeControl(p.ui.toolbar.querySelector('button'));await settleFixture();
+fixtureCheck('The separate Prime toolbar button can collapse the panel',p.ui.panel.classList.contains('lm-collapsed'));
+clickPrimeControl(transcript);await settleFixture();
+fixtureCheck('The transcript tab expands a collapsed panel',!p.ui.panel.classList.contains('lm-collapsed')&&p.ui.panelBody.querySelectorAll('.lm-cue').length===2);
+
 
 `;
 

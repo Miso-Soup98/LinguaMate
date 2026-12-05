@@ -23,7 +23,7 @@ test("manual upward scrolling suspends follow until the resume button is clicked
   h.cues();
   h.video.currentTime = 16.5;
   h.prime.renderCurrent();
-  const { panelBody, panel, followButton } = h.prime.ui;
+  const { panelBody, followButton } = h.prime.ui;
   assert.ok(followButton, "the transcript needs a visible resume control");
   panelBody.scrollTop = 20;
   panelBody.emit("scroll");
@@ -31,7 +31,7 @@ test("manual upward scrolling suspends follow until the resume button is clicked
   h.video.currentTime = 20.5;
   h.prime.renderCurrent();
   assert.equal(panelBody.scrollTop, 20, "new cues must preserve the user's history-reading position");
-  panel.emit("click", { target: followButton });
+  followButton.click();
   assert.equal(h.prime.state.followTranscript, true);
   assert.ok(panelBody.scrollTop > 20, "resuming follows the current playback cue immediately");
 });

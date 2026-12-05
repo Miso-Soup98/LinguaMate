@@ -58,14 +58,15 @@ html.lm-prime-captions .atvwebplayersdk-captions-overlay {
 
 .lm-prime-panel {
   position: fixed;
-  top: 76px;
+  top: 130px;
   right: 12px;
   width: min(340px, calc(100vw - 24px));
-  height: min(70vh, calc(100vh - 96px));
-  max-height: calc(100vh - 96px);
+  height: min(70vh, calc(100vh - 146px));
+  max-height: calc(100vh - 146px);
   box-sizing: border-box;
   margin: 0;
-  z-index: 2147482001;
+  z-index: 2147482003;
+  pointer-events: auto;
 }
 
 .lm-prime-panel .lm-panel-body {
@@ -80,7 +81,8 @@ html.lm-prime-captions .atvwebplayersdk-captions-overlay {
   flex-shrink: 0;
 }
 
-.lm-prime-panel .lm-prime-follow {
+.lm-prime-panel .lm-prime-follow,
+.lm-prime-panel .lm-prime-collapse {
   flex: 0 0 auto;
   font-size: 12px;
 }
@@ -91,6 +93,7 @@ html.lm-prime-captions .atvwebplayersdk-captions-overlay {
   max-height: none;
 }
 
+.lm-prime-panel .lm-panel-tabs button[hidden],
 .lm-prime-panel.lm-collapsed .lm-panel-body,
 .lm-prime-panel.lm-collapsed .lm-mini-help {
   display: none;

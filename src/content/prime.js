@@ -78,7 +78,8 @@
   }
 
   function syncAdUi() {
-    document.documentElement.classList.toggle("lm-prime-captions", state.settings.enabled && !state.adActive);
+    document.documentElement.classList.toggle("lm-prime-captions",
+      state.settings.enabled && !state.adActive && !!ui.subs?.isConnected && state.cues.length > 0);
     if (!ui.subs) return;
     ui.subs.classList.toggle("lm-hidden", state.adActive);
     ui.panel?.classList.toggle("lm-prime-ad-playing", state.adActive);
@@ -221,46 +222,42 @@
     ui.dict = root.querySelector("#lm-dict");
     ui.panel = document.createElement("section");
     ui.panel.className = "lm-panel lm-prime-panel";
-    ui.panel.innerHTML = `<div class="lm-panel-tabs"><button type="button" class="active" data-act="panel">字幕</button>${typeof lmShadowing !== "undefined" ? '<button type="button" data-shadow-tab data-act="shadow">跟读</button>' : ""}<button type="button" class="lm-prime-follow active" data-act="follow" aria-pressed="true" title="自动跟随当前字幕；向上滚动可暂停">跟随中</button></div><div class="lm-prime-ad-status" role="status" aria-live="polite" hidden></div><div class="lm-panel-body" tabindex="0" aria-label="字幕列表"></div><section class="lm-shadowing" hidden></section><div class="lm-mini-help">停留查词 · 向上滚动暂停跟随 · A / S / D 切换字幕</div>`;
+    ui.panel.innerHTML = `
+      <div class="lm-panel-tabs">
+        <button type="button" class="active" data-act="transcript" aria-pressed="true">字幕</button>
+        <button type="button" data-shadow-tab data-act="shadow" aria-pressed="false" hidden>跟读</button>
+        <button type="button" class="lm-prime-follow active" data-act="follow" aria-pressed="true" title="自动跟随当前字幕；向上滚动可暂停">跟随中</button>
+        <button type="button" class="lm-prime-collapse" data-act="collapse">收起</button>
+      </div>
+      <div class="lm-prime-ad-status" role="status" aria-live="polite" hidden></div>
+      <div class="lm-panel-body" tabindex="0" aria-label="字幕列表"></div>
+      <section class="lm-shadowing" hidden></section>
+      <div class="lm-mini-help">停留查词 · 向上滚动暂停跟随 · A / S / D 切换字幕</div>
+    `;
     ui.adStatus = ui.panel.querySelector(".lm-prime-ad-status");
     ui.panelBody = ui.panel.querySelector(".lm-panel-body");
+    ui.transcriptButton = ui.panel.querySelector("[data-act='transcript']");
+    ui.shadowButton = ui.panel.querySelector("[data-act='shadow']");
     ui.followButton = ui.panel.querySelector("[data-act='follow']");
-    if (typeof lmShadowing !== "undefined") ui.shadow = lmShadowing.create(ui.panel.querySelector(".lm-shadowing"), {
-      read() {
-        const video = videoEl();
-        const time = subtitleTimeMs(video);
-        return {
-          key: playbackScope(), lang: state.trackLang || state.settings.learningLang,
-          cues: state.cues, translation: index => state.native[index] || "",
-          time, video, blocked: state.adActive,
-          enabled: state.settings.enabled && state.settings.panelOpen
-        };
-      },
-      mediaTime: subtitleToMedia,
-      blind: hidden => document.documentElement.classList.toggle("lm-shadow-blind", hidden),
-      send
-    });
+    ui.collapseButton = ui.panel.querySelector("[data-act='collapse']");
     ui.cueRows = [];
     ui.panelBody.addEventListener("scroll", onTranscriptScroll);
     root.querySelector("[data-act='panel']").addEventListener("click", togglePanel);
+    ui.transcriptButton.addEventListener("click", async () => {
+      if (state.settings.panelOpen || await setPanelOpen(true)) showTranscript();
+    });
+    ui.shadowButton.addEventListener("click", async () => {
+      if (state.settings.panelOpen || await setPanelOpen(true)) showShadowing();
+    });
+    ui.collapseButton.addEventListener("click", togglePanel);
+    ui.followButton.addEventListener("click", () => setTranscriptFollow(!state.followTranscript));
     ui.panel.addEventListener("click", (ev) => {
       const practice = ev.target.closest("[data-shadow-cue]");
-      if (practice || ev.target.closest("[data-act='shadow']")) {
-        if (state.settings.panelOpen) showShadowing(practice ? Number(practice.dataset.shadowCue) : undefined);
-        else togglePanel().then(() => { if (state.settings.panelOpen) showShadowing(); });
+      if (practice) {
+        showShadowing(Number(practice.dataset.shadowCue));
         return;
       }
-      if (ev.target.closest("[data-act='follow']")) {
-        setTranscriptFollow(!state.followTranscript);
-        return;
-      }
-      if (ev.target.closest("[data-act='panel']")) {
-        if (ui.shadowOpen && state.settings.panelOpen) showTranscript();
-        else togglePanel();
-        return;
-      }
-      const word = ev.target.closest(".lm-word");
-      if (word) return;
+      if (ev.target.closest(".lm-word, button, a, input, select, textarea")) return;
       const row = ev.target.closest("[data-seek]");
       if (row) seekTo(Number(row.dataset.seek), true);
     });
@@ -306,81 +303,96 @@
     makeDraggable(ui.panel.querySelector(".lm-panel-tabs"), ui.panel, "lmPrimePanel");
     restoreDrag(ui.toolbar, "lmPrimeToolbar");
     restoreDrag(ui.panel, "lmPrimePanel");
+    initShadowing();
+  }
+
+  function initShadowing() {
+    if (typeof lmShadowing === "undefined") return;
+    try {
+      ui.shadow = lmShadowing.create(ui.panel.querySelector(".lm-shadowing"), {
+        read() {
+          const video = videoEl();
+          const time = subtitleTimeMs(video);
+          return {
+            key: playbackScope(), lang: state.trackLang || state.settings.learningLang,
+            cues: state.cues, translation: index => state.native[index] || "",
+            time, video, blocked: state.adActive,
+            enabled: state.settings.enabled && state.settings.panelOpen
+          };
+        },
+        mediaTime: subtitleToMedia,
+        blind: hidden => document.documentElement.classList.toggle("lm-shadow-blind", hidden),
+        send
+      });
+      ui.shadowButton.hidden = false;
+    } catch (_) {
+      // A failure to initialize optional practice must leave the transcript usable.
+      ui.shadowButton.hidden = true;
+    }
+  }
+
+  function syncPanelTabs() {
+    const shadow = !!ui.shadowOpen;
+    ui.panel.classList.toggle("lm-shadow-open", shadow);
+    ui.transcriptButton.classList.toggle("active", !shadow);
+    ui.transcriptButton.setAttribute("aria-pressed", String(!shadow));
+    ui.shadowButton.classList.toggle("active", shadow);
+    ui.shadowButton.setAttribute("aria-pressed", String(shadow));
+    ui.followButton.hidden = shadow || !state.settings.panelOpen;
+    ui.collapseButton.textContent = state.settings.panelOpen ? "收起" : "展开";
+    ui.collapseButton.setAttribute("aria-expanded", String(state.settings.panelOpen));
   }
 
   function showShadowing(index) {
     if (!ui.shadow) return;
-    ui.shadowOpen = true;
-    ui.panel.classList.add("lm-shadow-open");
-    ui.panel.querySelector("[data-act='panel']").classList.remove("active");
-    ui.panel.querySelector("[data-act='shadow']").classList.add("active");
-    ui.followButton.hidden = true;
     hideDict();
     ui.shadow.show(index);
+    ui.shadowOpen = true;
+    syncPanelTabs();
   }
 
   function showTranscript() {
     ui.shadowOpen = false;
-    ui.panel.classList.remove("lm-shadow-open");
-    ui.panel.querySelector("[data-act='panel']").classList.add("active");
-    ui.panel.querySelector("[data-act='shadow']")?.classList.remove("active");
-    ui.followButton.hidden = false;
+    syncPanelTabs();
     ui.shadow?.hide();
     followCurrentCue();
   }
 
   function makeDraggable(handle, target, key) {
     handle.addEventListener("pointerdown", (ev) => {
-      if (ev.button !== 0) return;
-      if (ev.target.closest(".lm-word, .lm-panel-body, .lm-mini-help, [data-act='follow'], [data-act='shadow']")) return;
+      if (ev.button !== 0 || ev.target.closest("button, a, input, select, textarea")) return;
       ev.preventDefault();
       const rect = target.getBoundingClientRect();
       const startX = ev.clientX;
       const startY = ev.clientY;
-      const originX = rect.left;
-      const originY = rect.top;
       let moved = false;
-      target.style.width = `${rect.width}px`;
       handle.setPointerCapture(ev.pointerId);
+
       const move = (event) => {
+        if (event.pointerId !== ev.pointerId) return;
         const dx = event.clientX - startX;
         const dy = event.clientY - startY;
-        if (Math.abs(dx) + Math.abs(dy) < 5) return;
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
         moved = true;
         target.classList.add("lm-dragging");
         const maxLeft = Math.max(0, window.innerWidth - rect.width);
         const maxTop = Math.max(0, window.innerHeight - rect.height);
-        const left = Math.min(maxLeft, Math.max(0, originX + dx));
-        const top = Math.min(maxTop, Math.max(0, originY + dy));
-        target.style.left = `${Math.round(left)}px`;
-        target.style.top = `${Math.round(top)}px`;
+        target.style.left = `${Math.round(Math.min(maxLeft, Math.max(0, rect.left + dx)))}px`;
+        target.style.top = `${Math.round(Math.min(maxTop, Math.max(0, rect.top + dy)))}px`;
         target.style.right = "auto";
-        target.style.bottom = "auto";
       };
-      const up = () => {
-        if (handle.hasPointerCapture(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+      const finish = (event) => {
+        if (event.pointerId !== ev.pointerId) return;
         handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", up);
+        for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) handle.removeEventListener(type, finish);
         target.classList.remove("lm-dragging");
         if (!moved) return;
-        target.dataset.suppressClick = "1";
-        try {
-          chrome.storage.local.set({
-            [key]: { left: target.style.left, top: target.style.top }
-          });
-        } catch (err) {
-          /* extension was reloaded */
-        }
+        try { chrome.storage.local.set({ [key]: { left: target.style.left, top: target.style.top } }); }
+        catch (_) { /* extension was reloaded */ }
       };
       handle.addEventListener("pointermove", move);
-      handle.addEventListener("pointerup", up);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) handle.addEventListener(type, finish);
     });
-    handle.addEventListener("click", (ev) => {
-      if (target.dataset.suppressClick !== "1") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      target.dataset.suppressClick = "";
-    }, true);
   }
 
   function restoreDrag(target, key) {
@@ -407,20 +419,24 @@
     if (top !== rect.top) ui.panel.style.top = `${Math.round(top)}px`;
   }
 
-  async function togglePanel() {
-    if (ui.panelSaving) return;
+  function togglePanel() {
+    return setPanelOpen(!state.settings.panelOpen);
+  }
+
+  async function setPanelOpen(open) {
+    if (ui.panelSaving) return false;
     ui.panelSaving = true;
-    const open = !state.settings.panelOpen;
     const result = await send("LM_SET_SETTINGS", { settings: { panelOpen: open } });
     ui.panelSaving = false;
     if (!result.ok) {
       lmNotify(result.error || "字幕栏设置保存失败，请重试", "error");
-      return;
+      return false;
     }
     applySettings(result.settings || { ...state.settings, panelOpen: open });
     lmNotify(open ? "字幕栏已展开" : "字幕栏已收起");
     clampPanelPosition();
     followCurrentCue();
+    return true;
   }
 
   function syncSettings() {
@@ -431,6 +447,7 @@
     ui.panel.classList.toggle("lm-hidden", !enabled);
     ui.panel.classList.toggle("lm-collapsed", !state.settings.panelOpen);
     if (ui.shadowOpen && (!enabled || !state.settings.panelOpen)) showTranscript();
+    else syncPanelTabs();
     ui.subs.classList.toggle("lm-listen", !!state.settings.listenMode);
     ui.learningLine.style.fontSize = `${state.settings.fontSize}px`;
     ui.nativeLine.style.fontSize = `${Math.max(14, state.settings.fontSize - 4)}px`;
@@ -551,7 +568,7 @@
     }
     ensureUi();
     const fullscreen = document.fullscreenElement;
-    const parent = ui.shadow && fullscreen !== video && fullscreen?.contains(video) ? fullscreen : document.documentElement;
+    const parent = fullscreen !== video && fullscreen?.contains(video) ? fullscreen : document.documentElement;
     for (const element of [ui.root, ui.toolbar, ui.panel]) if (element.parentElement !== parent) parent.appendChild(element);
     clampPanelPosition();
     syncSettings();
@@ -1283,7 +1300,7 @@
 
   window.addEventListener("pagehide", () => ui.shadow?.reset());
   document.addEventListener("visibilitychange", () => { if (document.hidden) ui.shadow?.interrupt(); });
-  document.addEventListener("fullscreenchange", () => { if (ui.shadow) mount(); });
+  document.addEventListener("fullscreenchange", mount);
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("keyup", onKeyUp, true);
 

@@ -16,7 +16,7 @@ const chrome = [process.env.CHROME_PATH, "C:/Program Files/Google/Chrome/Applica
 // the original boot() invocation and real intervals. In particular, they do not
 // export private functions or manually call mount() as the ad-clock tests do.
 // aria-hidden affects accessibility, and does not make a rendered video hidden.
-for (const scenario of ["video-aria-hidden", "ancestor-aria-hidden", "track-before-video"]) {
+for (const scenario of ["video-aria-hidden", "ancestor-aria-hidden", "track-before-video", "shadow-init-failure"]) {
   test(`real Chrome Prime startup: ${scenario}`, { timeout: 45000 }, (t) => {
     if (!chrome) return t.skip("Set CHROME_PATH to enable Prime startup browser checks");
     assert.ok(primeContent, "The manifest must install the Prime content script and its dependencies");
@@ -34,7 +34,7 @@ for (const scenario of ["video-aria-hidden", "ancestor-aria-hidden", "track-befo
           else if(message.type==='LM_VOCAB_LIST')callback({ok:true,vocab:[],known:{}});
           else if(message.type==='LM_TRANSLATE')callback({ok:true,result:{text:message.text}});
           else callback({ok:true});
-        }},storage:{local:{get(_key,callback){callback({});},set(){}},onChanged:{addListener(){}}}};
+        }},storage:{local:{get(key,callback){if(fixtureScenario==='shadow-init-failure'&&key==='lmShadowingPreferences')throw Error('fixture practice storage failure');callback({});},set(){}},onChanged:{addListener(){}}}};
         window.createFixtureVideo=()=>{
           const holder=document.createElement('div');holder.id='fixture-player';
           if(fixtureScenario==='ancestor-aria-hidden')holder.setAttribute('aria-hidden','true');
@@ -56,6 +56,8 @@ for (const scenario of ["video-aria-hidden", "ancestor-aria-hidden", "track-befo
       const checks = `
         const check=(label,passed)=>{if(!passed)throw Error(label);fixtureChecks.push(label);};
         const track={source:'linguamate-prime',type:'LM_TRACK',role:'content',lang:'en',text:'WEBVTT\\n\\n00:00.000 --> 00:10.000\\nProgramme subtitles survive startup.'};
+        setTimeout(()=>{fixtureNativeVisible=!document.documentElement.classList.contains('lm-prime-captions');},10);
+        let fixtureNativeVisible;
         setTimeout(()=>{
           if(fixtureScenario==='track-before-video')fixtureChecks.push(document.querySelector('video')?'unexpected early video':'track arrived before video');
           window.postMessage(track,'*');
@@ -79,6 +81,12 @@ for (const scenario of ["video-aria-hidden", "ancestor-aria-hidden", "track-befo
             check('boot mounts the toolbar',!!toolbar&&getComputedStyle(toolbar).display!=='none');
             check('the early track is retained and rendered after mounting',panel.querySelectorAll('.lm-cue').length===1&&panel.textContent.includes('Programme subtitles survive startup.'));
             check('real playback timer activates the retained cue',document.querySelector('#lm-learning-line')?.textContent==='Programme subtitles survive startup.');
+            check('native captions remain available until a replacement track is loaded',fixtureNativeVisible);
+            if(fixtureScenario==='shadow-init-failure'){
+              check('practice initialization failure leaves the transcript and its toolbar usable',panel.querySelector('[data-act="shadow"]').hidden&&panel.querySelector('[data-act="transcript"]').getAttribute('aria-pressed')==='true');
+              toolbar.querySelector('button').click();
+              check('the toolbar still saves a collapse action',fixtureRequests.some(row=>row.type==='LM_SET_SETTINGS'&&row.settings.panelOpen===false));
+            }
             if(fixtureScenario==='track-before-video'){
               check('the network-first fixture actually preceded creation of the player',fixtureChecks.includes('track arrived before video'));
               check('shortcuts wait until the interface is ready',fixtureEarlyKeys.length===3&&fixtureEarlyKeys.every(event=>!event.prevented));
