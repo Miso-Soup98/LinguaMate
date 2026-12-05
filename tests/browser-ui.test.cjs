@@ -40,7 +40,7 @@ window.chrome = {
       return;
     }
     if(message.type==='LM_TRANSLATE') return callback({ok:true,result:{text:message.text}});
-    if(message.type==='LM_JA_ANALYZE') return callback({ok:true,tokens:Array.from(new Intl.Segmenter('ja',{granularity:'word'}).segment(message.text),part=>({text:part.segment,surface:part.segment,lemma:part.segment,isWordLike:part.isWordLike,reading:'',baseReading:'',pos:'',conjugation:{labels:[]}}))});
+    if(message.type==='LM_JA_ANALYZE') return callback({ok:true,tokens:Array.from(new Intl.Segmenter('ja',{granularity:'word'}).segment(message.text),part=>({text:part.segment,surface:part.segment,lemma:part.segment,isWordLike:part.isWordLike,reading:part.segment==='字幕'?'じまく':'',baseReading:'',pos:'',conjugation:{labels:[]}}))});
     handleMessage(message).then(callback,error=>callback({ok:false,error:String(error.message)}));
   }},
  storage:{sync:area('sync'),local:area('local'),onChanged:{addListener(fn){fixtureListeners.push(fn)}}},
@@ -272,6 +272,7 @@ Object.defineProperty(v,'currentTime',{value:0.5,writable:true});
 Object.defineProperty(v,'paused',{get(){return this.fixturePaused ?? false;}});
 v.pause=()=>{v.fixturePaused=true;};v.play=()=>{v.fixturePaused=false;return Promise.resolve();};
 p.mount();
+fixtureCheck('Prime waits for subtitles before offering a download',p.ui.archiveButton.disabled);
 p.applyTrack('<tt xml:lang="en"><body><div><p begin="0s" end="1.8s">hello world</p><p begin="3s" end="4.5s">another sentence</p></div></body></tt>');
 await settleFixture();
 fixtureCheck('Prime parses full XML subtitles with the real DOM',p.state.cues.length===2&&p.state.fullTrack);
@@ -381,6 +382,48 @@ host.classList.remove('dv-player-fullscreen','fixture-fullscreen');
 p.mount();
 fixtureCheck('Leaving page fullscreen releases the reserved space',!host.classList.contains('lm-prime-split')&&rect(v).width===800);
 
+const heading=document.createElement('div');
+heading.className='atvwebplayersdk-title-text';
+heading.textContent='字幕 <検証>';
+host.append(heading);
+await chrome.storage.sync.set({japaneseFurigana:'off'});await settleFixture();
+const archiveTrack='WEBVTT\nLanguage: ja\n\n00:57.000 --> 00:59.000\n字幕 & とても難しい\n\n00:01.000 --> 00:02.000\nかなだけ';
+p.applyTrack(archiveTrack);
+fixtureCheck('Unconfirmed Prime coverage is labeled as already loaded subtitles',p.ui.archiveButton.textContent==='保存已读取字幕'&&p.ui.archiveStatus.textContent.includes('可能不完整'));
+const existingRows=p.ui.cueRows.slice();
+window.dispatchEvent(new MessageEvent('message',{source:window,data:{source:'linguamate-prime',type:'LM_TRACK',role:'content',lang:'ja',text:archiveTrack}}));
+fixtureCheck('An episode track upgrades export coverage without replacing subtitle rows',p.ui.archiveButton.textContent==='保存整集字幕'&&existingRows.every((row,index)=>row===p.ui.cueRows[index]));
+const captureArchive=()=>new Promise((resolve,reject)=>{
+  const capture=event=>{
+    if(event.target.tagName!=='A'||!event.target.download)return;
+    document.removeEventListener('click',capture,true);
+    event.preventDefault();
+    fetch(event.target.href).then(response=>response.text()).then(html=>resolve({html,filename:event.target.download}),reject);
+  };
+  document.addEventListener('click',capture,true);
+});
+let saved=captureArchive();
+p.ui.archiveButton.click();
+fixtureCheck('Generating an archive prevents duplicate downloads',p.ui.archiveButton.disabled);
+const completeArchive=await saved;
+const doc=new DOMParser().parseFromString(completeArchive.html,'text/html');
+fixtureCheck('Prime archives original subtitles and timestamps including lines after the playhead',doc.querySelectorAll('li').length===2&&doc.querySelector('li').textContent==='00:00:01かなだけ'&&doc.querySelectorAll('li')[1].textContent.includes('00:00:57'));
+fixtureCheck('Japanese exports include furigana even when the on-screen setting is off',doc.querySelector('ruby').textContent==='字幕じまく'&&doc.querySelector('rt').textContent==='じまく');
+fixtureCheck('Prime writes the episode name safely and preserves characters and missing readings',doc.querySelector('h1').textContent==='字幕 <検証>'&&completeArchive.filename.endsWith(' - ja.html')&&doc.querySelectorAll('li')[1].textContent.includes('& とても難しい')&&doc.body.textContent.includes('未能注音'));
+await chrome.storage.sync.set({learningLang:'en'});await settleFixture();
+fixtureCheck('Changing the language does not offer an archive of the previous track',p.ui.archiveButton.disabled);
+const nativeCaption=document.createElement('span');
+nativeCaption.className='atvwebplayersdk-captions-text';
+nativeCaption.textContent='A later English subtitle';
+host.append(nativeCaption);
+v.currentTime=10;p.scrapeLiveCaption();
+nativeCaption.textContent='An earlier English subtitle';
+v.currentTime=4;p.scrapeLiveCaption();
+saved=captureArchive();
+p.ui.archiveButton.click();
+const partialArchive=await saved;
+fixtureCheck('A live archive labels partial coverage and keeps both captions in time order after a backward seek',partialArchive.filename.endsWith(' - en - 已读取.html')&&partialArchive.html.includes('可能缺少未播放')&&partialArchive.html.includes('An earlier English subtitle')&&partialArchive.html.indexOf('An earlier English subtitle')<partialArchive.html.indexOf('A later English subtitle')&&!partialArchive.html.includes('<rt>'));
+
 `;
 
 for (const platform of ["youtube", "prime"]) {
@@ -390,7 +433,7 @@ for (const platform of ["youtube", "prime"]) {
     try {
       let content = source(`src/content/${platform}.js`);
       const expose = platform === "prime"
-        ? "window.fixture={state,ui,mount,applyTrack,renderCurrent,showDict,hideDict,togglePanel,onTick,playback};"
+        ? "window.fixture={state,ui,mount,applyTrack,renderCurrent,showDict,hideDict,togglePanel,onTick,playback,scrapeLiveCaption};"
         : "window.fixture={state,ui,ensureUi,renderPanel,renderTranscript,renderCurrent,showDict,hideDict,persist,onTick,replacePageRequest(fn){requestPage=fn;}};";
       content = platform === "prime" ? content.replace("  boot();", expose)
         : content.replace('  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);\n  else boot();', expose);
@@ -398,7 +441,7 @@ for (const platform of ["youtube", "prime"]) {
       const finish = `
       (async()=>{try{${checks}\n document.title='LM_BROWSER_RESULT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:true,checks:fixtureResults}))));}
       catch(error){document.title='LM_BROWSER_RESULT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:false,error:error.stack,checks:fixtureResults}))));}})();`;
-      const scripts = [bridge, shadowFixture, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "shadowing", "prime-manifest", "prime-timeline"].map((name) => source(`src/shared/${name}.js`)), content, finish];
+      const scripts = [bridge, shadowFixture, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "shadowing", "prime-manifest", "prime-timeline"].map((name) => source(`src/shared/${name}.js`)), ...(platform === "prime" ? [source("src/content/prime-archive.js")] : []), content, finish];
       const player = platform === "youtube"
         ? '<div id="video-stage" style="position:relative;width:100vw;height:100vh"><div class="html5-video-player" style="position:relative"><div class="html5-video-container"><video style="width:800px;height:450px;left:50px"></video></div><div class="ytp-chrome-bottom" style="position:absolute;width:calc(100vw - 24px);left:12px;bottom:0"></div></div></div>'
         : '<style>.fixture-fullscreen{position:fixed;inset:0}.fixture-fullscreen .scalingVideoContainer{transform:translateX(12px)}.fixture-fullscreen video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover}.fixture-fullscreen .webPlayerUIContainer{display:block}.webPlayerUIContainer{display:none;position:absolute;inset:0;width:100vw;pointer-events:none}.webPlayerUIContainer button{position:absolute;pointer-events:auto;right:10px;top:10px}</style><div id="prime-player"><div class="fixture-media" style="width:100vw"><div class="scalingVideoContainer"><video></video></div></div><div class="webPlayerUIContainer"><button type="button">Fullscreen</button></div></div>';

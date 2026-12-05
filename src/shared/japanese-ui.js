@@ -12,6 +12,8 @@ var lmJapaneseUi = (() => {
   const normalized = (value) => text(value).normalize("NFKC").trim().toLowerCase();
   const reading = (value) => { const result = text(value).trim(); return result && result !== "*" ? result : ""; };
   const readingKey = (value) => normalized(value).replace(/[ァ-ヶ]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) - 0x60));
+  const hasKanji = (surface) => /[\p{Script=Han}々〆ヵヶ]/u.test(surface);
+  const furiganaFor = (surface, value) => hasKanji(surface) && value !== surface ? reading(value) : "";
 
   function identity(token) {
     const base = `ja:${text(token?.lemma || token?.word || token?.surface).normalize("NFC").trim().toLowerCase()}`;
@@ -67,9 +69,8 @@ var lmJapaneseUi = (() => {
       span.dataset.furigana = mode;
       const known = isKnown({ ...token, surface }, options.known);
       span.classList.toggle("lm-known", known);
-      const kana = span.dataset.reading;
-      const showReading = mode !== "off" && /[\p{Script=Han}々〆ヵヶ]/u.test(surface) && kana && kana !== surface;
-      if (showReading) {
+      const kana = mode !== "off" && furiganaFor(surface, span.dataset.reading);
+      if (kana) {
         const ruby = document.createElement("ruby");
         ruby.className = "lm-ja-ruby";
         ruby.appendChild(document.createTextNode(surface));
@@ -276,5 +277,5 @@ var lmJapaneseUi = (() => {
     return { ...(fullWord ? tokens[0] : {}), text: surface, surface, tokens, isPhrase: !fullWord, lang: selected[0]?.dataset.lang || "ja" };
   }
 
-  return { renderWords, bindGroup, cardHtml, pronunciationHtml, bindPronunciation, stopPronunciation, selectionFrom, tokenFrom, textWithoutReading, identity, isKnown, display };
+  return { renderWords, bindGroup, cardHtml, pronunciationHtml, bindPronunciation, stopPronunciation, selectionFrom, tokenFrom, textWithoutReading, identity, isKnown, display, hasKanji, furiganaFor };
 })();

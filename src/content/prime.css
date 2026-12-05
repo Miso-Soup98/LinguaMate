@@ -77,8 +77,44 @@ html.lm-prime-captions .atvwebplayersdk-captions-overlay {
 }
 
 .lm-prime-panel .lm-panel-tabs,
+.lm-prime-panel > .lm-prime-archive,
 .lm-prime-panel > .lm-mini-help {
   flex-shrink: 0;
+}
+
+.lm-prime-archive {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--lm-line);
+  color: var(--lm-muted);
+  font-size: 12px;
+}
+
+.lm-prime-archive button {
+  padding: 4px 9px;
+  border: 1px solid var(--lm-line);
+  border-radius: 7px;
+  background: rgba(45, 212, 191, 0.12);
+  color: var(--lm-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.lm-prime-archive button:disabled {
+  background: transparent;
+  color: var(--lm-muted);
+  cursor: default;
+}
+
+.lm-prime-archive button:hover:not(:disabled) {
+  background: rgba(45, 212, 191, 0.22);
+}
+
+.lm-prime-panel:is(.lm-collapsed, .lm-shadow-open) > .lm-prime-archive {
+  display: none;
 }
 
 .lm-prime-panel .lm-prime-follow,

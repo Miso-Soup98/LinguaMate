@@ -15,6 +15,7 @@
     known: {},
     token: 0,
     fullTrack: false,
+    episodeTrack: false,
     trackClock: "content",
     adActive: false,
     followTranscript: true,
@@ -70,6 +71,7 @@
       state.native = [];
       state.index = state.activeIndex = -1;
       state.fullTrack = false;
+      state.episodeTrack = false;
       state.statusText = "视频已切换，正在读取字幕…";
       if (ui.panelBody) renderPanel();
       hideDict();
@@ -170,7 +172,7 @@
         const pending = playback.pendingTrack;
         playback.pendingTrack = null;
         const scope = playback.scope;
-        if (pending) queueMicrotask(() => { if (playbackScope() === scope) applyTrack(pending.text, pending.lang); });
+        if (pending) queueMicrotask(() => { if (playbackScope() === scope) applyTrack(pending.text, pending.lang, pending.role); });
         queueMicrotask(() => { if (!state.fullTrack) requestTrack(); });
       } else {
         syncAdUi();
@@ -232,11 +234,17 @@
         <button type="button" class="lm-prime-collapse" data-act="collapse">收起</button>
       </div>
       <div class="lm-prime-ad-status" role="status" aria-live="polite" hidden></div>
+      <div class="lm-prime-archive">
+        <button type="button" data-act="archive" disabled aria-describedby="lm-prime-archive-status">保存字幕</button>
+        <span id="lm-prime-archive-status" role="status" aria-live="off"></span>
+      </div>
       <div class="lm-panel-body" tabindex="0" aria-label="字幕列表"></div>
       <section class="lm-shadowing" hidden></section>
       <div class="lm-mini-help">停留查词 · 向上滚动暂停跟随 · A / S / D 切换字幕</div>
     `;
     ui.adStatus = ui.panel.querySelector(".lm-prime-ad-status");
+    ui.archiveButton = ui.panel.querySelector("[data-act='archive']");
+    ui.archiveStatus = ui.panel.querySelector("#lm-prime-archive-status");
     ui.panelBody = ui.panel.querySelector(".lm-panel-body");
     ui.transcriptButton = ui.panel.querySelector("[data-act='transcript']");
     ui.shadowButton = ui.panel.querySelector("[data-act='shadow']");
@@ -253,6 +261,7 @@
     });
     ui.collapseButton.addEventListener("click", togglePanel);
     ui.followButton.addEventListener("click", () => setTranscriptFollow(!state.followTranscript));
+    ui.archiveButton.addEventListener("click", exportArchive);
     ui.panel.addEventListener("click", (ev) => {
       const practice = ev.target.closest("[data-shadow-cue]");
       if (practice) {
@@ -357,6 +366,44 @@
     syncPanelTabs();
     ui.shadow?.hide();
     followCurrentCue();
+  }
+
+  function syncArchiveButton() {
+    const count = state.cues.length;
+    ui.archiveButton.disabled = !!ui.archiveSaving || !count;
+    ui.archiveButton.textContent = ui.archiveSaving ? "正在生成…" : !count ? "保存字幕"
+      : state.episodeTrack ? "保存整集字幕" : "保存已读取字幕";
+    if (!ui.archiveSaving) {
+      ui.archiveStatus.textContent = !count ? "等待字幕" : state.episodeTrack ? `${count} 条` : `${count} 条 · 可能不完整`;
+    }
+  }
+
+  async function exportArchive() {
+    checkPlaybackSession();
+    if (ui.archiveSaving || !state.settings.enabled || !state.cues.length) return;
+    const snapshot = {
+      ...lmPrimeArchive.episode(),
+      lang: state.trackLang || state.settings.learningLang,
+      complete: state.episodeTrack,
+      cues: state.cues.map(({ start, text }) => ({ start, text }))
+    };
+    ui.archiveSaving = true;
+    syncArchiveButton();
+    ui.archiveStatus.setAttribute("aria-live", "polite");
+    ui.archiveStatus.textContent = "正在整理字幕";
+    try {
+      const archive = await lmPrimeArchive.build(snapshot, (done, total) => {
+        ui.archiveStatus.textContent = `正在添加假名 ${done}/${total}`;
+      });
+      lmPrimeArchive.download(archive, ui.panel);
+      lmNotify(archive.incompleteReadings ? "已开始下载，部分汉字保留原文" : "已开始下载字幕文档");
+    } catch (_) {
+      lmNotify("字幕文档导出失败，请重试", "error");
+    } finally {
+      ui.archiveSaving = false;
+      ui.archiveStatus.setAttribute("aria-live", "off");
+      syncArchiveButton();
+    }
   }
 
   function makeDraggable(handle, target, key) {
@@ -486,6 +533,7 @@
       state.index = state.activeIndex = -1;
       state.trackLang = "";
       state.fullTrack = false;
+      state.episodeTrack = false;
       state.lastLive = "";
       state.statusText = "语言已切换，正在读取对应字幕…";
       hideDict();
@@ -783,6 +831,7 @@
     // A programme track can arrive before the player adds a video element.
     // Keep its data until mount creates the UI instead of aborting startup.
     if (!ui.panelBody) return;
+    syncArchiveButton();
     if (!state.cues.length) {
       ui.panelBody.innerHTML = `<div class="lm-empty">${escapeHtml(state.statusText)}</div>`;
       ui.cueRows = [];
@@ -985,7 +1034,7 @@
     return !!actual && String(actual).toLowerCase().split(/[-_]/)[0] === String(expected).toLowerCase().split(/[-_]/)[0];
   }
 
-  function applyTrack(text, language = "") {
+  function applyTrack(text, language = "", role = "") {
     contentTimeMs();
     if (!state.settings.enabled || state.adActive) return;
     let parsed;
@@ -1011,8 +1060,15 @@
         parsed.cues.length === state.cues.length && parsed.cues.every((cue, index) => {
           const previous = state.cues[index];
           return cue.start === previous.start && cue.end === previous.end && cue.text === previous.text;
-        })) return;
+        })) {
+      if (role === "content") {
+        state.episodeTrack = true;
+        if (ui.archiveButton) syncArchiveButton();
+      }
+      return;
+    }
     state.fullTrack = true;
+    state.episodeTrack = role === "content";
     state.trackClock = "content";
     state.token += 1;
     state.cues = parsed.cues;
@@ -1390,7 +1446,7 @@
         if (msg.role === "content" && !state.fullTrack) playback.pendingTrack = { text: msg.text, lang: msg.lang };
         return;
       }
-      applyTrack(msg.text, msg.lang);
+      applyTrack(msg.text, msg.lang, msg.role);
     }
   });
 
