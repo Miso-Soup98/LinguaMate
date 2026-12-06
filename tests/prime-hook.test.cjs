@@ -30,7 +30,12 @@ class FixtureXHR extends EventTarget {
  open(method,url){this.method=method;this.url=url;return 'open unchanged';}
  send(body){this.sentBody=body;return 'send unchanged';}
  getResponseHeader(name){return name==='content-type'?this.contentType||'application/dash+xml':null;}
- complete(text,type=''){this.responseType=type;this.responseText=text;this.response=type==='arraybuffer'?new TextEncoder().encode(text).buffer:type==='blob'?new Blob([text]):text;this.dispatchEvent(new Event('load'));}
+ complete(text,type=''){
+  this.responseType=type;this.responseText=text;
+  this.response=type==='arraybuffer'?new TextEncoder().encode(text).buffer:type==='blob'?new Blob([text]):text;
+  this.dispatchEvent(new Event('load'));
+  this.dispatchEvent(new Event('loadend'));
+ }
 }
 window.XMLHttpRequest=FixtureXHR;
 linguaMateInstallPrimeHook();
@@ -85,6 +90,16 @@ check('XHR preserves its response',new TextDecoder().decode(xhr.response)===xhrB
 const blobXhr=new XMLHttpRequest();blobXhr.open('GET','https://video.example/blob.mpd');blobXhr.send();blobXhr.complete(xhrBody,'blob');await settle();
 for(let i=0;i<50&&timelines().at(-1).url!=='https://video.example/blob.mpd';i++)await new Promise(resolve=>setTimeout(resolve,10));
 check('blob XHR manifests are inspected without replacing the blob',timelines().at(-1).url==='https://video.example/blob.mpd'&&blobXhr.response instanceof Blob);
+// A reused request must not decode media buffers or leave listeners behind.
+const mediaXhr=new XMLHttpRequest(), binary=new ArrayBuffer(4*1024*1024);
+let mediaReads=0, headerReads=0;
+mediaXhr.getResponseHeader=()=>{headerReads++;return 'video/mp4';};
+Object.defineProperty(mediaXhr,'response',{get(){mediaReads++;return binary;}});
+for(let i=0;i<24;i++){
+ mediaXhr.open('GET','https://video.example/opaque-segment');mediaXhr.send();
+ mediaXhr.responseType='arraybuffer';mediaXhr.dispatchEvent(new Event('load'));mediaXhr.dispatchEvent(new Event('loadend'));
+}
+check('XHR observes each request once and never reads media buffers',mediaReads===0&&headerReads===24);
 const trackUrl='https://video.example/programme.ttml',adTrack='https://video.example/advert.ttml';
 resources.set(trackUrl,{text:originalResponseText,type:'application/ttml+xml'});resources.set(adTrack,{text:originalResponseText.replace('programme','advert'),type:'application/ttml+xml'});
 const playbackUrl='https://video.example/GetPlaybackResources';

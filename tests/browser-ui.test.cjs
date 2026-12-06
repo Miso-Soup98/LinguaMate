@@ -447,6 +447,29 @@ nextCaption.remove();
 await settleFixture();
 fixtureCheck('Removing the native subtitle clears the Prime overlay and sidebar highlight',p.ui.learningLine.classList.contains('lm-hidden')&&!p.ui.activeRow);
 
+const viewportFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,40))));
+p.playback.timeline.reset();
+v.currentTime=0.5;
+const wordsPerLine='This is a complete sentence with many interactive words in the subtitle.';
+const longTrack=Array.from({length:1200},(_,i)=>({
+  start:i*2000,end:i*2000+1800,text:wordsPerLine+' '+i
+}));
+p.applyTrack(JSON.stringify(longTrack),'en','content');
+if (!p.state.followTranscript) p.ui.followButton.click();
+await viewportFrame();
+const longPanel=p.ui.panelBody;
+const firstLine=p.ui.cueRows[0].querySelector('.lm-cue-learning');
+const lastLine=p.ui.cueRows.at(-1).querySelector('.lm-cue-learning');
+fixtureCheck('A long Prime track keeps all transcript text and only creates word nodes near the viewport',
+  p.ui.cueRows.length===1200&&firstLine.querySelector('.lm-word')&&!lastLine.querySelector('.lm-word')&&
+  lastLine.textContent.endsWith('1199')&&longPanel.querySelectorAll('.lm-word').length<700);
+v.currentTime=2398.5;
+p.renderCurrent();
+await viewportFrame();
+fixtureCheck('Seeking near the end enables lookup there and releases offscreen word nodes',
+  p.ui.activeRow===p.ui.cueRows.at(-1)&&lastLine.querySelector('.lm-word')&&!firstLine.querySelector('.lm-word')&&
+  firstLine.textContent.endsWith(' 0')&&longPanel.querySelectorAll('.lm-word').length<700);
+
 `;
 
 for (const platform of ["youtube", "prime"]) {

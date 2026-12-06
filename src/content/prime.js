@@ -137,9 +137,10 @@
     const source = String(video.currentSrc || video.src || "");
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const duration = Number.isFinite(video.duration) ? video.duration * 1000 : playback.last?.duration;
-    if (!state.adActive && !hasAdIndicator() && playback.pendingTimeline) installTimeline(playback.pendingTimeline, video);
+    const adIndicator = hasAdIndicator();
+    if (!state.adActive && !adIndicator && playback.pendingTimeline) installTimeline(playback.pendingTimeline, video);
     const inTimelineAd = playback.timeline.breaks().some((part) => raw >= part.start && raw < part.end);
-    const advertised = hasAdIndicator() || inTimelineAd;
+    const advertised = adIndicator || inTimelineAd;
     if (advertised && !state.adActive) {
       const previous = playback.last;
       playback.ad = {
@@ -254,6 +255,17 @@
     ui.followButton = ui.panel.querySelector("[data-act='follow']");
     ui.collapseButton = ui.panel.querySelector("[data-act='collapse']");
     ui.cueRows = [];
+    if (typeof IntersectionObserver === "function") {
+      ui.rowObserver = new IntersectionObserver(entries => {
+        for (const { target, isIntersecting } of entries) {
+          if (ui.panelBody.contains(target)) setRowInteractive(target, isIntersecting && state.settings.enabled);
+        }
+      }, { root: ui.panelBody, rootMargin: "160px 0px" });
+      ui.panelBody.addEventListener("mouseover", event => {
+        const row = event.target.closest?.(".lm-cue");
+        if (row && state.settings.enabled) setRowInteractive(row, true);
+      });
+    }
     ui.panelBody.addEventListener("scroll", onTranscriptScroll);
     root.querySelector("[data-act='panel']").addEventListener("click", togglePanel);
     ui.transcriptButton.addEventListener("click", async () => {
@@ -490,7 +502,7 @@
     return true;
   }
 
-  function syncSettings() {
+  function syncSettings(video = videoEl()) {
     if (!ui.root) return;
     const enabled = state.settings.enabled;
     ui.root.classList.toggle("lm-hidden", !enabled);
@@ -502,8 +514,7 @@
     ui.subs.classList.toggle("lm-listen", !!state.settings.listenMode);
     ui.learningLine.style.fontSize = `${state.settings.fontSize}px`;
     ui.nativeLine.style.fontSize = `${Math.max(14, state.settings.fontSize - 4)}px`;
-    contentTimeMs();
-    const video = videoEl();
+    contentTimeMs(video);
     if (!state.adActive && video && ui.clockVideo !== video) {
       ui.clockVideo?.removeEventListener("seeking", resetPlaybackClock);
       ui.clockVideo?.removeEventListener("seeked", resetPlaybackClock);
@@ -594,8 +605,7 @@
     ui.panelScrollTop = ui.panelBody.scrollTop;
   }
 
-  function placeOverlay() {
-    const video = videoEl();
+  function placeOverlay(video = videoEl()) {
     if (!video || !ui.root) return;
     let { left, top, width, height } = video.getBoundingClientRect();
     if (ui.splitFullscreen && video.videoWidth && video.videoHeight) {
@@ -651,9 +661,9 @@
     for (const element of [ui.root, ui.toolbar, ui.panel, ui.dict, ui.phraseButton]) {
       if (element.parentElement !== parent) parent.appendChild(element);
     }
-    syncSettings();
+    syncSettings(video);
     clampPanelPosition();
-    placeOverlay();
+    placeOverlay(video);
     if (ui.panelBody && !ui.panelBody.childElementCount) {
       renderPanel();
       renderCurrent();
@@ -697,6 +707,8 @@
     lmJapaneseClient.invalidate(target);
     target.replaceChildren();
     if (!interactive) {
+      delete target.dataset.japaneseState;
+      target.removeAttribute("title");
       target.textContent = text || "";
       return;
     }
@@ -706,7 +718,10 @@
         furigana: state.settings.japaneseFurigana,
         known: (analysis) => lmJapaneseUi.isKnown(analysis, state.known),
         saved: isSavedJapanese,
-        onAnalyzed: () => { syncWordMarkers(); followCurrentCue(); }
+        onAnalyzed: (_, words) => {
+          syncWordMarkers(words);
+          if (target.closest(".lm-cue.active")) followCurrentCue();
+        }
       });
       return;
     }
@@ -767,17 +782,15 @@
     ui.phraseButton.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - button.height - 8))}px`;
   }
 
-  function syncWordMarkers() {
+  function syncWordMarkers(words) {
     const saved = new Set(state.vocab.map((item) => `${item.lang}:${item.word.trim().toLowerCase()}`));
-    for (const root of [ui.subs, ui.panel]) {
-      root?.querySelectorAll(".lm-word").forEach((word) => {
-        const japanese = japaneseForWord(word);
-        const isSaved = japanese ? isSavedJapanese(japanese) : saved.has(`${word.dataset.lang}:${word.dataset.word.trim().toLowerCase()}`);
-        word.classList.toggle("lm-saved", isSaved);
-        word.classList.toggle("lm-known", japanese && lmJapaneseUi.isKnown(japanese, state.known));
-        const rare = japanese ? japanese.common === false && !japanese.grammar : !lmIsCommonWord(word.dataset.word, word.dataset.lang);
-        word.classList.toggle("lm-rare", !isSaved && !!state.settings.highlightRare && rare);
-      });
+    for (const word of words || [ui.subs, ui.panel].flatMap(root => Array.from(root?.querySelectorAll(".lm-word") || []))) {
+      const japanese = japaneseForWord(word);
+      const isSaved = japanese ? isSavedJapanese(japanese) : saved.has(`${word.dataset.lang}:${word.dataset.word.trim().toLowerCase()}`);
+      word.classList.toggle("lm-saved", isSaved);
+      word.classList.toggle("lm-known", japanese && lmJapaneseUi.isKnown(japanese, state.known));
+      const rare = japanese ? japanese.common === false && !japanese.grammar : !lmIsCommonWord(word.dataset.word, word.dataset.lang);
+      word.classList.toggle("lm-rare", !isSaved && !!state.settings.highlightRare && rare);
     }
   }
 
@@ -785,6 +798,7 @@
     if (!state.fullTrack && liveSample && !liveSample.seekUntil && ms >= liveSample.at && ms < liveSample.at + liveLookaheadMs) return liveSample.index;
     for (let i = navigationIndex(ms); i >= 0; i--) {
       if (ms < state.cues[i].end) return i;
+      if (!state.fullTrack) break; // Recorded live intervals do not overlap.
     }
     return -1;
   }
@@ -799,10 +813,9 @@
     return low - 1;
   }
 
-  function renderCurrent() {
+  function renderCurrent(video = videoEl(), ms) {
     if (!ui.learningLine) return;
-    const video = videoEl();
-    const ms = subtitleTimeMs(video);
+    ms ??= subtitleTimeMs(video);
     if (state.adActive) return;
     const idx = video ? currentIndex(ms) : -1;
     state.activeIndex = idx;
@@ -830,16 +843,20 @@
       ui.activeRow?.classList.remove("active");
       active?.classList.add("active");
       ui.activeRow = active;
+      if (active && ui.rowObserver && state.settings.enabled && state.settings.panelOpen && !ui.shadowOpen && state.followTranscript) {
+        setRowInteractive(active, true);
+      }
       followCurrentCue();
     }
   }
 
-  function renderPanel() {
+  function renderPanel(from = 0) {
     // A programme track can arrive before the player adds a video element.
     // Keep its data until mount creates the UI instead of aborting startup.
     if (!ui.panelBody) return;
     syncArchiveButton();
     if (!state.cues.length) {
+      for (const row of ui.cueRows) releaseRow(row);
       ui.panelBody.innerHTML = `<div class="lm-empty">${escapeHtml(state.statusText)}</div>`;
       ui.cueRows = [];
       ui.activeRow = null;
@@ -849,7 +866,10 @@
     }
     const scroll = ui.panelBody.scrollTop;
     if (!ui.cueRows.length) ui.panelBody.replaceChildren();
-    state.cues.forEach((cue, i) => {
+    const lang = state.trackLang || state.settings.learningLang;
+    const supported = ui.shadow && lmShadowing.supported(lang);
+    for (let i = Math.min(from, ui.cueRows.length); i < state.cues.length; i++) {
+      const cue = state.cues[i];
       let row = ui.cueRows[i];
       if (!row) {
         row = document.createElement("div");
@@ -867,13 +887,13 @@
         }));
         ui.cueRows.push(row);
         ui.panelBody.appendChild(row);
+        ui.rowObserver?.observe(row);
       }
       row.classList.toggle("active", i === state.activeIndex);
       row.dataset.seek = String(cue.start);
       row.dataset.index = String(i);
       if (ui.shadow) {
         let practice = row.querySelector("[data-shadow-cue]");
-        const supported = lmShadowing.supported(state.trackLang || state.settings.learningLang);
         if (supported && !practice) {
           practice = document.createElement("button");
           practice.type = "button";
@@ -888,10 +908,18 @@
         row.classList.toggle("lm-shadow-cue-row", supported);
       }
       row.querySelector(".lm-cue-time").textContent = formatTime(cue.start);
-      renderWords(row.querySelector(".lm-cue-learning"), cue.text, state.trackLang || state.settings.learningLang);
+      if (row._lmCue !== cue) {
+        row._lmCue = cue;
+        row.style.minHeight = "";
+      }
+      renderWords(row.querySelector(".lm-cue-learning"), cue.text, lang, !ui.rowObserver || !!row._lmInteractive);
       renderNativeCue(i);
-    });
-    while (ui.cueRows.length > state.cues.length) ui.cueRows.pop().remove();
+    }
+    while (ui.cueRows.length > state.cues.length) {
+      const row = ui.cueRows.pop();
+      releaseRow(row);
+      row.remove();
+    }
     ui.activeRow = ui.cueRows[state.activeIndex];
     ui.panelBody.scrollTop = scroll;
     ui.panelScrollTop = ui.panelBody.scrollTop;
@@ -900,17 +928,45 @@
     followCurrentCue();
   }
 
+  function setRowInteractive(row, interactive) {
+    if (!!row._lmInteractive === interactive) return;
+    if (!interactive) {
+      const selection = document.getSelection?.();
+      if (row.contains(hoverWord) || (selection && !selection.isCollapsed && (row.contains(selection.anchorNode) || row.contains(selection.focusNode)))) return;
+      // Keep the row height when dropping its offscreen word and ruby nodes.
+      if (row.offsetHeight) row.style.minHeight = `${row.offsetHeight}px`;
+    }
+    const index = Number(row.dataset.index);
+    const cue = state.cues[index];
+    if (!cue) return;
+    row._lmInteractive = interactive;
+    if (interactive) row.style.minHeight = "";
+    renderWords(row.querySelector(".lm-cue-learning"), cue.text, state.trackLang || state.settings.learningLang, interactive);
+    renderNativeCue(index);
+  }
+
+  function releaseRow(row) {
+    ui.rowObserver?.unobserve(row);
+    lmJapaneseClient.invalidate(row.querySelector(".lm-cue-learning"));
+    const translation = row.querySelector(".lm-cue-native");
+    if (translation) lmJapaneseClient.invalidate(translation);
+  }
+
   function renderNativeCue(index) {
     const row = ui.cueRows?.[index];
     if (!row) return;
     let native = row.querySelector(".lm-cue-native");
-    if (!state.native[index]) { native?.remove(); return; }
+    if (!state.native[index]) {
+      if (native) { lmJapaneseClient.invalidate(native); native.remove(); }
+      return;
+    }
     if (!native) {
       native = document.createElement("div");
       native.className = "lm-cue-native";
       row.appendChild(native);
     }
-    renderWords(native, state.native[index], state.settings.nativeLang, state.settings.nativeInteractive);
+    renderWords(native, state.native[index], state.settings.nativeLang,
+      state.settings.nativeInteractive && (!ui.rowObserver || !!row._lmInteractive));
   }
 
   function formatTime(ms) {
@@ -991,10 +1047,8 @@
       .sort((a, b) => a.start - b.start);
   }
 
-  function syncTextTracks() {
-    const video = videoEl();
-    contentTimeMs(video);
-    if (!state.settings.enabled || state.adActive || !video || !video.textTracks || state.fullTrack) return;
+  function syncTextTracks(video = videoEl()) {
+    if (!state.settings.enabled || state.adActive || !video?.textTracks || state.fullTrack) return;
     const candidates = Array.from(video.textTracks).filter((track) => languageMatches(track.language, state.settings.learningLang));
     candidates.sort((a, b) => Number(b.mode === "showing") - Number(a.mode === "showing"));
     const chosen = candidates.find((track) => cuesFromTextTrack(track).length);
@@ -1011,10 +1065,10 @@
     translateCues(best, state.token);
   }
 
-  function scrapeLiveCaption() {
-    const video = videoEl();
-    const now = contentTimeMs(video);
-    if (!video || video.seeking || !state.settings.enabled || state.adActive || state.fullTrack) return;
+  function scrapeLiveCaption(video = videoEl(), now) {
+    if (!video || video.seeking || !state.settings.enabled || state.fullTrack) return;
+    now ??= contentTimeMs(video);
+    if (state.adActive) return;
     state.trackClock = "content";
     const player = video.closest("#dv-web-player, .dv-player-fullscreen") || document;
     const nodes = player.querySelectorAll(liveSelector);
@@ -1024,7 +1078,7 @@
       const text = (node.innerText || "").replace(/\s+/g, " ").trim();
       if (text) parts.push(text);
     });
-    recordLiveCaption(now, parts.join(" "));
+    recordLiveCaption(video, now, parts.join(" "));
   }
 
   function watchLiveCaptions(video) {
@@ -1049,7 +1103,7 @@
     ui.liveObserver.observe(root, { childList: true, characterData: true, subtree: true });
   }
 
-  function recordLiveCaption(now, text) {
+  function recordLiveCaption(video, now, text) {
     const cues = state.cues;
     const last = liveSample;
     const nearest = navigationIndex(now);
@@ -1097,8 +1151,8 @@
       cue.end = Math.min(Math.max(cue.end, now + liveLookaheadMs), cues[index + 1]?.start ?? Infinity);
     }
     liveSample = { at: now, index };
-    if (changed) renderPanel();
-    if (changed || index !== last?.index) renderCurrent();
+    if (changed) renderPanel(index);
+    if (changed || index !== last?.index) renderCurrent(video, now);
   }
 
   function languageMatches(actual, expected) {
@@ -1481,19 +1535,18 @@
     if (playback.ad) playback.ad.continuous = false;
   }
 
-  function onTick() {
-    const video = videoEl();
+  function onTick(video = videoEl(), ms, wasAd = state.adActive) {
     if (!video) return;
-    const wasAd = state.adActive;
-    const ms = subtitleTimeMs(video);
+    ms ??= subtitleTimeMs(video);
     ui.shadow?.refresh();
     if (!state.settings.enabled || state.adActive) return;
-    if (wasAd) syncSettings();
+    if (wasAd) syncSettings(video);
     const previous = state.cues[state.activeIndex];
     const elapsed = state.lastTickMs === null ? Infinity : ms - state.lastTickMs;
     if (state.settings.autoPause && !ui.shadow?.active() && !video.seeking && !state.peeking && !video.paused && previous && elapsed >= 0 && elapsed <= 1000 && state.lastTickMs < previous.end && ms >= previous.end) video.pause();
     state.lastTickMs = ms;
-    renderCurrent();
+    const index = currentIndex(ms);
+    if (wasAd || index !== state.activeIndex || (index < 0 && navigationIndex(ms) !== state.index)) renderCurrent(video, ms);
   }
 
   window.addEventListener("message", (event) => {
@@ -1549,18 +1602,24 @@
     setInterval(() => {
       if (!state.fullTrack) requestTrack();
     }, 3000);
-    window.addEventListener("scroll", placeOverlay, true);
+    window.addEventListener("scroll", event => {
+      if (!ui.panel?.contains(event.target) && !ui.dict?.contains(event.target)) placeOverlay();
+    }, true);
     window.addEventListener("resize", () => {
       placeOverlay();
       clampPanelPosition();
       followCurrentCue();
     });
     setInterval(() => {
-      placeOverlay();
-      contentTimeMs();
-      syncTextTracks();
-      scrapeLiveCaption();
-      onTick();
+      if (!state.settings.enabled) return;
+      const video = videoEl();
+      if (!video) return;
+      const wasAd = state.adActive;
+      const content = contentTimeMs(video);
+      if (!document.hidden) placeOverlay(video);
+      syncTextTracks(video);
+      scrapeLiveCaption(video, content);
+      onTick(video, state.trackClock === "media" && !state.adActive ? video.currentTime * 1000 : content, wasAd);
     }, 250);
   }
 

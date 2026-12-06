@@ -13,6 +13,7 @@ function linguaMateInstallPrimeHook() {
   let availableTracks = [];
   let pendingTracks = [];
   let lastManifestMessage = null;
+  let sessionHref = "";
   let sessionScope = "";
   let sessionGeneration = 0;
   const trackTexts = new Map();
@@ -23,7 +24,9 @@ function linguaMateInstallPrimeHook() {
     return url.pathname + ["gti", "titleId", "asin"].map((key) => `|${key}=${url.searchParams.get(key) || ""}`).join("");
   }
 
-  function requestSession() {
+  function syncSession() {
+    if (location.href === sessionHref) return;
+    sessionHref = location.href;
     const scope = playbackScope();
     if (scope !== sessionScope) {
       sessionScope = scope;
@@ -37,12 +40,16 @@ function linguaMateInstallPrimeHook() {
       trackTexts.clear();
       trackLoads.clear();
     }
-    return { scope, generation: sessionGeneration, adAtRequest: adIndicatorVisible() };
+  }
+
+  function requestSession(checkAd = true) {
+    syncSession();
+    return { scope: sessionScope, generation: sessionGeneration, adAtRequest: checkAd && adIndicatorVisible() };
   }
 
   function isCurrentSession(session) {
-    const current = requestSession();
-    return session && session.scope === current.scope && session.generation === current.generation;
+    syncSession();
+    return session && session.generation === sessionGeneration;
   }
 
   function isPlaybackUrl(url) {
@@ -51,6 +58,11 @@ function linguaMateInstallPrimeHook() {
 
   function isManifest(url, contentType) {
     return /\.mpd(?:[?#]|$)/i.test(String(url || "")) || /application\/dash\+xml/i.test(String(contentType || ""));
+  }
+
+  function isTextResource(url, contentType = "") {
+    if (/^(?:audio|video)\//i.test(contentType) || /\.(?:m4s|m4a|m4v|mp4|webm|ts|cmfv|cmfa)(?:[?#]|$)/i.test(String(url || ""))) return false;
+    return isPlaybackUrl(url) || isManifest(url, contentType) || /ttml|dfxp|vtt|timedtext|subtitle|caption/i.test(String(url || "")) || /xml|ttml|vtt/i.test(contentType);
   }
 
   function adIndicatorVisible() {
@@ -280,13 +292,12 @@ function linguaMateInstallPrimeHook() {
   if (originalFetch) {
     window.fetch = function (input, init) {
       const url = typeof input === "string" ? input : input && input.url;
-      const session = requestSession();
+      const session = requestSession(isTextResource(url));
       rememberEnvelope(url, init && init.body, session);
       const response = originalFetch(input, init);
       response.then((res) => {
         const contentType = res.headers.get("content-type") || "";
-        const interesting = isPlaybackUrl(url) || isManifest(url, contentType) || /ttml|dfxp|vtt|timedtext|subtitle|caption/i.test(String(url || "")) || /xml|ttml|vtt/i.test(contentType);
-        if (!interesting) return;
+        if (!isTextResource(url, contentType) || !isCurrentSession(session)) return;
         res.clone().text().then((text) => inspect(url, text, contentType, session)).catch(() => {});
       }).catch(() => {});
       return response;
@@ -294,33 +305,51 @@ function linguaMateInstallPrimeHook() {
   }
 
   XMLHttpRequest.prototype.open = function (method, url) {
+    const result = originalOpen.apply(this, arguments);
     this.__lmUrl = url;
-    this.__lmSession = requestSession();
-    return originalOpen.apply(this, arguments);
+    this.__lmSession = requestSession(isTextResource(url));
+    return result;
   };
 
   XMLHttpRequest.prototype.send = function (body) {
     const xhr = this;
+    const url = xhr.__lmUrl;
     const session = xhr.__lmSession;
-    rememberEnvelope(xhr.__lmUrl, body, session);
-    xhr.addEventListener("load", () => {
+    rememberEnvelope(url, body, session);
+    const inspectResponse = () => {
       try {
+        if (!isCurrentSession(session)) return;
         const contentType = xhr.getResponseHeader("content-type") || "";
+        // Media segments use the same XHR hook as subtitles. Check headers
+        // before touching an ArrayBuffer or asking a Blob to allocate text.
+        if (!isTextResource(url, contentType)) {
+          if ((!xhr.responseType || xhr.responseType === "text") && /^(?:application\/json|text\/plain)\b/i.test(contentType)) {
+            const text = xhr.responseText || "";
+            if (text.length <= 2000000 && /subtitleUrls|timedTextUrls|^\s*(?:<\?xml|<(?:[\w.-]+:)?tt\b|WEBVTT)/i.test(text.slice(0, 200))) inspect(url, text, contentType, session);
+          }
+          return;
+        }
+        const limit = isManifest(url, contentType) ? 5000000 : 2000000;
         let text = "";
         if (!xhr.responseType || xhr.responseType === "text") text = xhr.responseText || "";
         else if (xhr.responseType === "json") text = JSON.stringify(xhr.response || "");
-        else if (xhr.responseType === "arraybuffer" && xhr.response) text = new TextDecoder().decode(xhr.response);
-        else if (xhr.responseType === "blob" && xhr.response) {
-          xhr.response.text().then((value) => inspect(xhr.__lmUrl, value, contentType, session)).catch(() => {});
+        else if (xhr.responseType === "arraybuffer" && xhr.response?.byteLength <= limit) text = new TextDecoder().decode(xhr.response);
+        else if (xhr.responseType === "blob" && xhr.response?.size <= limit) {
+          xhr.response.text().then((value) => inspect(url, value, contentType, session)).catch(() => {});
           return;
         } else return;
-        const interesting = isPlaybackUrl(xhr.__lmUrl) || isManifest(xhr.__lmUrl, contentType) || /ttml|dfxp|vtt|timedtext|subtitle|caption/i.test(`${xhr.__lmUrl} ${contentType} ${text.slice(0, 200)}`);
-        if (interesting) inspect(xhr.__lmUrl, text, contentType, session);
+        if (text.length <= limit) inspect(url, text, contentType, session);
       } catch (err) {
         /* ignore binary payloads */
       }
-    });
-    return originalSend.apply(this, arguments);
+    };
+    xhr.addEventListener("loadend", inspectResponse, { once: true });
+    try {
+      return originalSend.apply(xhr, arguments);
+    } catch (error) {
+      xhr.removeEventListener("loadend", inspectResponse);
+      throw error;
+    }
   };
 
   window.addEventListener("message", (event) => {

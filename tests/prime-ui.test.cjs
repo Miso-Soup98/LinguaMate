@@ -564,6 +564,20 @@ test("Prime live captions follow each native line and reuse chronological rows o
   assert.ok(cues.every((cue, index) => cue.end > cue.start && (!index || cues[index - 1].end <= cue.start)));
 });
 
+test("appending live captions leaves earlier transcript rows untouched", () => {
+  const h = livePlayback();
+  for (let i = 0; i < 60; i++) h.sample(i * 2, `Line ${i} with several interactive words`);
+  const row = h.prime.ui.cueRows[3];
+  const word = row.querySelector(".lm-word");
+  const query = row.querySelector.bind(row);
+  let reads = 0;
+  row.querySelector = selector => { reads++; return query(selector); };
+  for (let i = 60; i < 100; i++) h.sample(i * 2, `Line ${i} with several interactive words`);
+  assert.equal(reads, 0);
+  assert.equal(query(".lm-word"), word);
+  assert.equal(h.prime.ui.activeRow.dataset.index, "99");
+});
+
 test("Prime live silence clears immediately and identical dialogue after a gap or a seek stays separate", () => {
   const h = livePlayback();
   h.sample(4, "Yes"); h.sample(4.25, "Yes");
