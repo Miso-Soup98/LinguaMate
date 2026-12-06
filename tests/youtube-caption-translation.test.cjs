@@ -97,6 +97,18 @@ test('rolling ASR windows switch at the next cue rather than lag behind it', () 
   assert.equal(h.currentIndex(4000), 1, 'latest cue wins if an overlapping track reaches the renderer');
 });
 
+test('manual and ASR YouTube captions follow three newer lines inside an earlier timing window on replay', () => {
+  const starts = [1282400, 1286200, 1289600, 1291600];
+  for (const asr of [false, true]) {
+    const h = harness();
+    const events = starts.map((tStartMs, i) => ({
+      tStartMs, dDurationMs: i === 0 ? 12000 : 3000, segs: [{ utf8: '台詞' + i }]
+    }));
+    h.state.cues = h.parseEvents({ events }, { japanese: true, asr });
+    for (const i of [0, 1, 2, 3, 1, 0, 1, 2, 3]) assert.equal(h.currentIndex(starts[i]), i);
+  }
+});
+
 test('translation alignment keeps every overlapping sentence instead of only the midpoint', () => {
   const { alignCues } = harness();
   const original = [{ start: 1000, end: 12000, text: 'long Japanese caption' }, { start: 20000, end: 23000, text: 'gap' }];

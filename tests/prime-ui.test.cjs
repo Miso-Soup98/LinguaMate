@@ -527,6 +527,83 @@ test("caption gaps clear text and active rows while preserving the navigation an
   assert.equal(h.video.currentTime, 2.01, "next-cue shortcut uses the last encountered cue in a gap");
 });
 
+function livePlayback(options) {
+  const h = primeHarness(options);
+  const caption = h.document.createElement("span");
+  caption.className = "atvwebplayersdk-captions-text";
+  h.document.documentElement.append(caption);
+  return { ...h, sample(seconds, text) {
+    h.video.currentTime = seconds;
+    caption.textContent = text;
+    h.prime.scrapeLiveCaption();
+    h.prime.onTick();
+    const line = h.prime.ui.learningLine;
+    return line.classList.contains("lm-hidden") ? "" : line.textContent;
+  } };
+}
+
+test("Prime live captions follow each native line and reuse chronological rows on repeated seeks", () => {
+  const h = livePlayback({ settings: { learningLang: "ja", japaneseFurigana: "off" } });
+  const lines = ["こいつ 両腕の骨を", "体に火が付いたのに", "よーし いいだろう", "共に猛火の中へ飛び込んでやろう！"];
+  const times = [1282.6, 1286.3, 1289.6, 1291.6];
+  // A partial first pass: the player was scrubbed past the middle lines.
+  h.sample(1284.1, lines[0]);
+  h.sample(1291.7, lines[3]);
+  for (const jitter of [0, 0.12, -0.09]) {
+    h.video.emit("seeking"); h.video.emit("seeked");
+    for (let i = 0; i < lines.length; i++) {
+      const stop = times[i + 1] ?? times[i] + 1;
+      for (let time = times[i] + jitter; time < stop + jitter; time += 0.25) {
+        assert.equal(h.sample(time, lines[i]), lines[i]);
+        assert.equal(h.prime.ui.activeRow.querySelector(".lm-cue-learning").textContent, lines[i]);
+      }
+    }
+  }
+  const cues = Array.from(h.prime.state.cues);
+  assert.deepEqual(cues.map(cue => cue.text), lines);
+  assert.ok(cues.every((cue, index) => cue.end > cue.start && (!index || cues[index - 1].end <= cue.start)));
+});
+
+test("Prime live silence clears immediately and identical dialogue after a gap or a seek stays separate", () => {
+  const h = livePlayback();
+  h.sample(4, "Yes"); h.sample(4.25, "Yes");
+  assert.equal(h.sample(4.5, ""), "");
+  assert.equal(h.sample(4.65, "Yes"), "Yes");
+  h.video.emit("seeking");
+  h.video.seeking = true;
+  h.sample(60, "Obsolete frame");
+  h.video.seeking = false;
+  h.video.emit("seeked");
+  assert.equal(h.sample(60, "Yes"), "", "a stale frame at a new position is not archived");
+  h.advance(550);
+  assert.equal(h.sample(60, "Yes"), "Yes");
+  assert.deepEqual(Array.from(h.prime.state.cues, cue => cue.start), [4000, 4650, 60000]);
+  assert.equal(h.prime.currentIndex(30000), -1);
+});
+
+test("translations arriving after a live rewind stay with their original sentence", async () => {
+  const h = livePlayback({ deferredTranslation: true });
+  h.sample(10, "Later sentence");
+  const pending = h.prime.translateCues(h.prime.state.cues, h.prime.state.token);
+  h.video.emit("seeked");
+  h.sample(3, "Earlier sentence");
+  h.pendingTranslations[0].callback({ ok: true, result: { text: "[0] 后一句" } });
+  await pending;
+  assert.deepEqual(Array.from(h.prime.state.native), ["", "后一句"]);
+  assert.equal(h.prime.ui.cueRows[0].querySelector(".lm-cue-native"), null);
+  assert.equal(h.prime.ui.cueRows[1].querySelector(".lm-cue-native").textContent, "后一句");
+});
+
+test("Prime selects newly started embedded cues inside a longer timed subtitle", () => {
+  const h = primeHarness();
+  h.prime.applyTrack("WEBVTT\n\n00:01.000 --> 00:12.000\nLong line\n\n00:04.000 --> 00:06.000\nNew dialogue");
+  for (const [time, expected] of [[1, 0], [4, 1], [5.9, 1], [6, 0], [12, -1], [4.5, 1]]) {
+    h.video.currentTime = time;
+    h.prime.onTick();
+    assert.equal(h.prime.state.activeIndex, expected);
+  }
+});
+
 test("auto-pause stops natural cue endings and avoids pauses caused by seeks", () => {
   const h = primeHarness({ settings: { autoPause: true } });
   h.cues(3);

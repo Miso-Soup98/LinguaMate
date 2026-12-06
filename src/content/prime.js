@@ -29,6 +29,9 @@
   let pendingHoverWord = null;
   let dictionarySession;
   let lookupToken = 0;
+  let liveSample = null;
+  const liveSelector = "[class*='captions-text'], [class*='CaptionsText']";
+  const liveLookaheadMs = 500;
   const playback = { timeline: lmPrimeTimeline.create(), manifest: false, scope: "", last: null, ad: null, pendingTrack: null, pendingTimeline: null };
 
   function elementVisible(element) {
@@ -65,7 +68,7 @@
       playback.last = playback.ad = playback.pendingTrack = playback.pendingTimeline = null;
       state.adActive = false;
       state.lastTickMs = null;
-      state.lastLive = "";
+      liveSample = null;
       state.token += 1;
       state.cues = [];
       state.native = [];
@@ -148,7 +151,7 @@
       };
       state.adActive = true;
       state.lastTickMs = null;
-      state.lastLive = "";
+      liveSample = null;
     }
     if (state.adActive) {
       const ad = playback.ad;
@@ -534,7 +537,7 @@
       state.trackLang = "";
       state.fullTrack = false;
       state.episodeTrack = false;
-      state.lastLive = "";
+      liveSample = null;
       state.statusText = "语言已切换，正在读取对应字幕…";
       hideDict();
       requestTrack();
@@ -630,6 +633,7 @@
 
   function mount() {
     const video = videoEl();
+    watchLiveCaptions(video);
     if (!video) {
       syncFullscreen(null);
       ui.shadow?.interrupt();
@@ -778,18 +782,21 @@
   }
 
   function currentIndex(ms) {
-    for (let i = 0; i < state.cues.length; i += 1) {
-      if (ms >= state.cues[i].start && ms < state.cues[i].end) return i;
+    if (!state.fullTrack && liveSample && !liveSample.seekUntil && ms >= liveSample.at && ms < liveSample.at + liveLookaheadMs) return liveSample.index;
+    for (let i = navigationIndex(ms); i >= 0; i--) {
+      if (ms < state.cues[i].end) return i;
     }
     return -1;
   }
 
   function navigationIndex(ms) {
-    let nearest = -1;
-    state.cues.forEach((cue, i) => {
-      if (cue.start <= ms) nearest = i;
-    });
-    return nearest;
+    let low = 0, high = state.cues.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (state.cues[mid].start <= ms) low = mid + 1;
+      else high = mid;
+    }
+    return low - 1;
   }
 
   function renderCurrent() {
@@ -937,7 +944,8 @@
     state.translationTask = job;
     state.native = new Array(cues.length).fill("");
     const size = 30;
-    const remaining = Array.from({ length: Math.ceil(cues.length / size) }, (_, index) => index * size);
+    const original = cues.slice();
+    const remaining = Array.from({ length: Math.ceil(original.length / size) }, (_, index) => index * size);
     const current = () => token === state.token && state.cues === cues && state.settings.enabled && language === state.settings.nativeLang;
     const worker = async () => {
       while (remaining.length && current()) {
@@ -946,7 +954,7 @@
         const near = Math.floor(Math.max(0, state.activeIndex >= 0 ? state.activeIndex : state.index) / size) * size;
         remaining.sort((a, b) => Math.abs(a - near) - Math.abs(b - near) || b - a);
         const start = remaining.shift();
-        const slice = cues.slice(start, start + size);
+        const slice = original.slice(start, start + size);
         const packed = slice.map((cue, index) => `[${start + index}] ${cue.text}`).join("\n");
         let res;
         try { res = await send("LM_TRANSLATE", { text: packed, from: state.trackLang || state.settings.learningLang, to: language }); } catch (_) { continue; }
@@ -956,8 +964,12 @@
         translated.replace(pattern, (_, index, line) => {
           const target = Number(index);
           if (target >= start && target < start + slice.length) {
-            state.native[target] = line.replace(/\s+/g, " ").trim();
-            renderNativeCue(target);
+            const cue = original[target];
+            const row = cues[target] === cue ? target : cues.indexOf(cue);
+            if (row >= 0) {
+              state.native[row] = line.replace(/\s+/g, " ").trim();
+              renderNativeCue(row);
+            }
           }
           return "";
         });
@@ -975,7 +987,8 @@
       start: cue.startTime * 1000,
       end: cue.endTime * 1000,
       text: String(cue.text || "").replace(/\n+/g, " ").trim()
-    })).filter((cue) => cue.text);
+    })).filter((cue) => cue.text && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start)
+      .sort((a, b) => a.start - b.start);
   }
 
   function syncTextTracks() {
@@ -999,35 +1012,93 @@
   }
 
   function scrapeLiveCaption() {
-    const now = contentTimeMs();
-    if (!state.settings.enabled || state.adActive || state.fullTrack) return;
+    const video = videoEl();
+    const now = contentTimeMs(video);
+    if (!video || video.seeking || !state.settings.enabled || state.adActive || state.fullTrack) return;
     state.trackClock = "content";
-    const nodes = document.querySelectorAll("[class*='captions-text'], [class*='CaptionsText']");
+    const player = video.closest("#dv-web-player, .dv-player-fullscreen") || document;
+    const nodes = player.querySelectorAll(liveSelector);
     const parts = [];
     nodes.forEach((node) => {
-      if (node.closest("#lm-root, .lm-prime-panel, .lm-dict, .lm-toolbar")) return;
+      if (node.getClientRects?.().length === 0 || node.closest("#lm-root, .lm-prime-panel, .lm-dict, .lm-toolbar")) return;
       const text = (node.innerText || "").replace(/\s+/g, " ").trim();
       if (text) parts.push(text);
     });
-    const text = parts.join(" ");
-    if (!text) {
-      const previous = state.cues[state.cues.length - 1];
-      if (state.lastLive && previous && now > previous.start) previous.end = Math.min(previous.end, now);
-      state.lastLive = "";
-      return;
+    recordLiveCaption(now, parts.join(" "));
+  }
+
+  function watchLiveCaptions(video) {
+    if (typeof MutationObserver !== "function") return;
+    const player = video?.closest("#dv-web-player, .dv-player-fullscreen");
+    const root = state.settings.enabled && !state.fullTrack && player
+      ? player.querySelector(".atvwebplayersdk-player-container") || player.querySelector(".atvwebplayersdk-captions-overlay") : null;
+    if (root === ui.liveRoot) return;
+    ui.liveObserver?.disconnect();
+    ui.liveRoot = root;
+    if (!root) return;
+    // Prime both edits text in place and replaces the whole subtitle subtree.
+    // Sample the settled DOM once per batch, even for lines shorter than a poll.
+    const containsCaption = node => node.nodeType === 1 && (node.matches(liveSelector) || node.querySelector(liveSelector));
+    ui.liveObserver = new MutationObserver(records => {
+      const touched = records.some(record => {
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        return target?.closest(liveSelector) || [...record.addedNodes, ...record.removedNodes].some(containsCaption);
+      });
+      if (touched) scrapeLiveCaption();
+    });
+    ui.liveObserver.observe(root, { childList: true, characterData: true, subtree: true });
+  }
+
+  function recordLiveCaption(now, text) {
+    const cues = state.cues;
+    const last = liveSample;
+    const nearest = navigationIndex(now);
+    const left = cues[nearest];
+    const inside = left?.text === text && now < left.end;
+    // The video clock may finish seeking before Prime replaces the old DOM.
+    if (last?.seekUntil > performance.now() && cues[last.index]?.text === text && !inside) return;
+    // Only consecutive samples can establish that the same line stayed on screen.
+    const previous = last && !last.seekUntil && now >= last.at && now - last.at <= 1500 ? cues[last.index] : null;
+    if (previous && previous.text !== text && now > previous.start) {
+      previous.end = Math.min(now, cues[last.index + 1]?.start ?? Infinity);
     }
-    if (text === state.lastLive) {
-      const current = state.cues[state.cues.length - 1];
-      if (current && now >= current.start) current.end = Math.max(current.end, now + 500);
-      return;
+    let index = -1;
+    let changed = false;
+    if (text) {
+      index = nearest;
+      if (previous?.text === text) {
+        index = last.index;
+        // Replaying a previously skipped interval can connect two observations
+        // of the same line. Only join them once playback actually reaches both.
+        const next = cues[index + 1];
+        if (next?.text === text && next.start <= now) {
+          previous.end = Math.max(previous.end, next.end);
+          cues.splice(index + 1, 1);
+          const [translation] = state.native.splice(index + 1, 1);
+          if (!state.native[index] && translation) state.native[index] = translation;
+          changed = true;
+        }
+      } else if (!inside) {
+        const right = cues[index + 1];
+        const replace = left?.start === now;
+        if (!replace && right?.text === text && right.start - now <= liveLookaheadMs) {
+          right.start = now;
+          index++;
+        } else {
+          if (!replace) index++;
+          cues.splice(index, Number(replace), { start: now, end: now + liveLookaheadMs, text });
+          state.native.splice(index, Number(replace), "");
+        }
+        const prior = cues[index - 1];
+        if (prior) prior.end = Math.min(prior.end, now);
+        changed = true;
+      }
+      const cue = cues[index];
+      cue.end = Math.min(Math.max(cue.end, now + liveLookaheadMs), cues[index + 1]?.start ?? Infinity);
     }
-    state.lastLive = text;
-    const prev = state.cues[state.cues.length - 1];
-    if (prev && now - prev.start < 8000) prev.end = now;
-    state.cues.push({ start: now, end: now + 4000, text });
-    state.statusText = "已从画面字幕开始记录。完整字幕会在拿到字幕文件后补上。";
-    renderPanel();
-    renderCurrent();
+    liveSample = { at: now, index };
+    if (changed) renderPanel();
+    if (changed || index !== last?.index) renderCurrent();
   }
 
   function languageMatches(actual, expected) {
@@ -1406,6 +1477,7 @@
 
   function resetPlaybackClock() {
     state.lastTickMs = null;
+    if (liveSample) liveSample.seekUntil = performance.now() + liveLookaheadMs;
     if (playback.ad) playback.ad.continuous = false;
   }
 

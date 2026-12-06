@@ -424,6 +424,29 @@ p.ui.archiveButton.click();
 const partialArchive=await saved;
 fixtureCheck('A live archive labels partial coverage and keeps both captions in time order after a backward seek',partialArchive.filename.endsWith(' - en - 已读取.html')&&partialArchive.html.includes('可能缺少未播放')&&partialArchive.html.includes('An earlier English subtitle')&&partialArchive.html.indexOf('An earlier English subtitle')<partialArchive.html.indexOf('A later English subtitle')&&!partialArchive.html.includes('<rt>'));
 
+// This fixture disables interval timers. Only native DOM changes can switch the overlay.
+host.id='dv-web-player';
+const captionHost=document.createElement('div');
+captionHost.className='atvwebplayersdk-player-container';
+host.append(captionHost);
+captionHost.append(nativeCaption);
+p.mount();
+v.currentTime=5;
+nativeCaption.firstChild.data='A short line';
+await settleFixture();
+fixtureCheck('A native text mutation switches the Prime overlay and sidebar immediately',
+  p.ui.learningLine.textContent==='A short line'&&p.ui.activeRow.querySelector('.lm-cue-learning').textContent==='A short line');
+v.currentTime=5.15;
+const nextCaption=nativeCaption.cloneNode(false);
+nextCaption.textContent='Another short line';
+nativeCaption.replaceWith(nextCaption);
+await settleFixture();
+fixtureCheck('An entire replacement subtitle can appear between polling ticks',p.ui.learningLine.textContent==='Another short line');
+v.currentTime=5.2;
+nextCaption.remove();
+await settleFixture();
+fixtureCheck('Removing the native subtitle clears the Prime overlay and sidebar highlight',p.ui.learningLine.classList.contains('lm-hidden')&&!p.ui.activeRow);
+
 `;
 
 for (const platform of ["youtube", "prime"]) {
