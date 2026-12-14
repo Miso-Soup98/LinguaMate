@@ -17,7 +17,8 @@ A Chrome extension for learning languages on YouTube and Amazon Prime Video with
 - 听写模式：字幕默认隐藏，鼠标悬停才显示
 - 逐句暂停，以及 A / S / D 上一句、重播、下一句（按住可预览）
 - 右侧字幕列表会随页面滚动，不挡住推荐视频
-- Prime Video 字幕栏保持固定高度并自动跟随当前字幕；向上滚动可暂停，点击「继续跟随」恢复
+- Prime Video 窗口和全屏模式都为右侧字幕栏预留空间。画面在左侧按原比例缩放，收起字幕栏可恢复原宽
+- Prime Video 字幕栏自动跟随当前字幕。向上滚动可暂停跟随，点击「继续跟随」恢复
 - Prime Video 插播广告时暂停正片字幕与跟随，保留已加载列表；广告后恢复正片时间，字幕跳转和收藏时间也会换算（1.9.1）
 - 修复 Prime Video 播放器无法识别、字幕先于界面返回导致启动失败的问题（1.9.2）
 - 适配新版 Prime Video 广告倒计时；重新读取字幕后仍保留已识别的广告时间校正（1.9.3）
@@ -146,7 +147,8 @@ On Japanese YouTube captions, enable audio review in the transcript and select a
 - Listening mode hides subtitles until you hover
 - Auto-pause after each line, plus A / S / D for previous, replay, and next (hold to peek)
 - The transcript sidebar scrolls with the page, so recommended videos stay clickable
-- Prime Video's fixed-height transcript follows the current subtitle; scroll up to pause following and click the follow button to resume
+- In windowed and fullscreen Prime Video playback, the transcript gets its own right column. The picture keeps its aspect ratio on the left. Collapse the panel to restore the full width.
+- Prime Video's transcript follows the current subtitle. Scroll up to pause following and click the follow button to resume.
 - During Prime Video ads, programme subtitles and transcript following pause; the content timeline, subtitle seeks and vocabulary timestamps resume together afterward (1.9.1)
 - Fixes Prime Video startup when the rendered video is excluded from the accessibility tree or subtitles arrive before the interface mounts (1.9.2)
 - Recognizes the current Prime Video ad countdown and preserves observed ad timing when subtitles or cached manifests are reloaded (1.9.3)

@@ -382,6 +382,57 @@ host.classList.remove('dv-player-fullscreen','fixture-fullscreen');
 p.mount();
 fixtureCheck('Leaving page fullscreen releases the reserved space',!host.classList.contains('lm-prime-split')&&rect(v).width===800);
 
+// On Amazon Japan the surface and controls fit beside the sidebar while
+// the fixed video can still use the entire viewport, even outside fullscreen.
+host.id='dv-web-player';
+const primeStyles=document.createElement('style');
+primeStyles.textContent=[
+  '#dv-web-player.fixture-window {position:fixed; left:38px; top:64px; width:960px; height:540px}',
+  '#dv-web-player .atvwebplayersdk-video-surface {position:relative;width:100%;height:100%}',
+  '#dv-web-player .webPlayerUIContainer {display:block}',
+  '#dv-web-player .atvwebplayersdk-video-surface video {',
+  '  position:fixed!important; inset:0!important; width:100vw!important; height:100vh!important;',
+  '  object-fit:cover!important; max-width:none!important;',
+  '}'
+].join('\n');
+document.head.append(primeStyles);
+const surface=host.querySelector('.scalingVideoContainer');
+surface.classList.add('atvwebplayersdk-video-surface');
+host.classList.add('dv-player-fullscreen','fixture-fullscreen');
+p.mount();
+const sharesPlayer=()=>Math.abs(rect(v).left-rect(host).left)<1&&Math.abs(rect(v).top-rect(host).top)<1&&
+  Math.abs(rect(v).right-rect(sidebar).left)<1&&Math.abs(rect(sidebar).right-rect(host).right)<1&&
+  Math.abs(rect(v).bottom-rect(host).bottom)<1&&Math.abs(rect(sidebar).bottom-rect(host).bottom)<1&&
+  Math.abs(rect(sidebar).top-rect(host).top)<1&&rect(nativeButton).right<=rect(sidebar).left&&
+  getComputedStyle(v).objectFit==='contain'&&rect(p.ui.root).right<=rect(sidebar).left+1;
+fixtureCheck('Amazon Japan windowed playback constrains the actual fixed video as well as its surface',sharesPlayer());
+Object.defineProperty(document,'fullscreenElement',{configurable:true,value:host});
+document.dispatchEvent(new Event('fullscreenchange'));
+fixtureCheck('A Prime video with viewport overrides stays clear of subtitles in browser fullscreen',sharesPlayer());
+delete document.fullscreenElement;
+host.classList.remove('dv-player-fullscreen','fixture-fullscreen');
+host.classList.add('fixture-window');
+document.dispatchEvent(new Event('fullscreenchange'));
+fixtureCheck('Exiting to an inset player keeps video, native controls and subtitles inside the player',sharesPlayer());
+const originalWidth=rect(v).width;
+p.mount();p.mount();
+fixtureCheck('Repeated layout passes do not shrink the picture again',rect(v).width===originalWidth);
+host.style.width='730px';
+p.mount();
+fixtureCheck('The sidebar follows a narrower player and centers captions over the scaled picture',
+  sharesPlayer()&&rect(v).width<originalWidth&&Math.abs(rect(p.ui.root).height-rect(v).width*9/16)<1&&
+  Math.abs(rect(p.ui.root).top+rect(p.ui.root).height/2-rect(host).top-rect(host).height/2)<1);
+clickPrimeControl(p.ui.collapseButton);await settleFixture();
+fixtureCheck('Collapsing the inset panel releases Prime sizing rules',rect(v).width===innerWidth&&!host.classList.contains('lm-prime-split'));
+clickPrimeControl(p.ui.toolbar.querySelector('button'));await settleFixture();
+fixtureCheck('The inset sidebar reopens without losing the transcript',sharesPlayer()&&p.ui.panelBody.querySelectorAll('.lm-cue').length===2);
+host.style.removeProperty('width');
+host.classList.remove('fixture-window');
+surface.classList.remove('atvwebplayersdk-video-surface');
+primeStyles.remove();
+host.id='prime-player';
+p.mount();
+
 const heading=document.createElement('div');
 heading.className='atvwebplayersdk-title-text';
 heading.textContent='字幕 <検証>';
@@ -476,6 +527,23 @@ await viewportFrame();
 fixtureCheck('Seeking near the end enables lookup there and releases offscreen word nodes',
   p.ui.activeRow===p.ui.cueRows.at(-1)&&lastLine.querySelector('.lm-word')&&!firstLine.querySelector('.lm-word')&&
   firstLine.textContent.endsWith(' 0')&&longPanel.querySelectorAll('.lm-word').length<700);
+
+const flowHeight=rect(host).height;
+p.mount();p.mount();
+fixtureCheck('Measuring an in-flow video with a title below does not grow the player',rect(host).height===flowHeight&&rect(v).height===450);
+const replacement=document.createElement('video');
+v.replaceWith(replacement);
+host.className='dv-player-fullscreen fixture-fullscreen';
+host.removeAttribute('style');
+p.mount();
+fixtureCheck('Replacing the player video between episodes restores the split and releases the old video',
+  !v.classList.contains('lm-prime-video')&&Math.abs(rect(replacement).right-rect(sidebar).left)<1&&
+  Math.abs(rect(sidebar).right-innerWidth)<1&&rect(replacement).height===innerHeight);
+replacement.remove();
+p.mount();
+fixtureCheck('Closing a Prime episode releases both the reserved column and the video styles',
+  !host.classList.contains('lm-prime-split')&&!host.style.getPropertyValue('--lm-prime-width')&&
+  !replacement.classList.contains('lm-prime-video'));
 
 `;
 

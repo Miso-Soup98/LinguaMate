@@ -515,7 +515,7 @@
 
   function makeDraggable(handle, target, key) {
     handle.addEventListener("pointerdown", (ev) => {
-      if (ui.fullscreenHost || ev.button !== 0 || ev.target.closest("button, a, input, select, textarea")) return;
+      if (ui.playerHost || ev.button !== 0 || ev.target.closest("button, a, input, select, textarea")) return;
       ev.preventDefault();
       const rect = target.getBoundingClientRect();
       const startX = ev.clientX;
@@ -563,7 +563,7 @@
   }
 
   function clampPanelPosition() {
-    if (ui.fullscreenHost || !ui.panel?.isConnected) return;
+    if (ui.playerHost || !ui.panel?.isConnected) return;
     const rect = ui.panel.getBoundingClientRect();
     const left = Math.min(Math.max(0, rect.left), Math.max(0, window.innerWidth - rect.width));
     const top = Math.min(Math.max(0, rect.top), Math.max(0, window.innerHeight - rect.height));
@@ -695,8 +695,9 @@
 
   function placeOverlay(video = videoEl()) {
     if (!video || !ui.root) return;
+    if (ui.splitVideo) sizePlayerColumns(ui.playerHost);
     let { left, top, width, height } = video.getBoundingClientRect();
-    if (ui.splitFullscreen && video.videoWidth && video.videoHeight) {
+    if (ui.splitVideo === video && video.videoWidth && video.videoHeight) {
       // Align the learning captions with the picture inside the letterboxed video.
       const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
       left += (width - video.videoWidth * scale) / 2;
@@ -716,24 +717,51 @@
     ui.root.style.height = `${Math.min(height, window.innerHeight - Math.max(0, top))}px`;
   }
 
-  function syncFullscreen(host) {
-    const split = !!(host && state.settings.enabled && state.settings.panelOpen);
-    if (host === ui.fullscreenHost && split === ui.splitFullscreen) return false;
-    if (host !== ui.fullscreenHost) {
-      ui.fullscreenHost?.classList.remove("lm-prime-fullscreen", "lm-prime-split");
-      host?.classList.add("lm-prime-fullscreen");
+  function sizePlayerColumns(host) {
+    // Measure the unmodified outer player, never the already narrowed video.
+    const width = `${host.clientWidth || window.innerWidth}px`;
+    const height = `${host.clientHeight || window.innerHeight}px`;
+    if (host.style.getPropertyValue("--lm-prime-width") !== width) host.style.setProperty("--lm-prime-width", width);
+    if (host.style.getPropertyValue("--lm-prime-height") !== height) host.style.setProperty("--lm-prime-height", height);
+  }
+
+  function syncPlayerLayout(host, video) {
+    const splitVideo = host && state.settings.enabled && state.settings.panelOpen ? video : null;
+    const oldHost = ui.playerHost;
+    const changed = host !== oldHost || splitVideo !== ui.splitVideo;
+    if (ui.splitVideo && changed) {
+      ui.splitVideo.classList.remove("lm-prime-video", "lm-prime-flow");
+      oldHost.classList.remove("lm-prime-split");
+      oldHost.style.removeProperty("--lm-prime-width");
+      oldHost.style.removeProperty("--lm-prime-height");
     }
-    host?.classList.toggle("lm-prime-split", split);
-    ui.fullscreenHost = host;
-    ui.splitFullscreen = split;
-    return true;
+    if (host !== oldHost) oldHost?.classList.remove("lm-prime-host", "lm-prime-anchor");
+    if (host && !host.classList.contains("lm-prime-host")) {
+      host.classList.toggle("lm-prime-anchor", getComputedStyle(host).position === "static");
+      host.classList.add("lm-prime-host");
+    }
+    if (splitVideo) {
+      if (!video.classList.contains("lm-prime-video")) {
+        // An inline player's height can depend on the video staying in flow.
+        const position = getComputedStyle(video).position;
+        video.classList.toggle("lm-prime-flow", position === "static" || position === "relative");
+        video.classList.add("lm-prime-video");
+      }
+      if (!host.classList.contains("lm-prime-split")) {
+        sizePlayerColumns(host);
+        host.classList.add("lm-prime-split");
+      }
+    }
+    ui.playerHost = host;
+    ui.splitVideo = splitVideo;
+    return changed;
   }
 
   function mount() {
     const video = videoEl();
     watchLiveCaptions(video);
     if (!video) {
-      syncFullscreen(null);
+      syncPlayerLayout(null, null);
       ui.shadow?.interrupt();
       for (const target of [ui.root, ui.toolbar, ui.panel]) target?.classList.add("lm-hidden");
       document.documentElement.classList.remove("lm-prime-captions");
@@ -742,9 +770,9 @@
     }
     ensureUi();
     const fullscreen = document.fullscreenElement;
-    const host = fullscreen ? (fullscreen !== video ? fullscreen : null) : video.closest(".dv-player-fullscreen");
+    const host = fullscreen ? (fullscreen !== video ? fullscreen : null) : video.closest("#dv-web-player, .dv-player-fullscreen");
     const previousScroll = ui.panelScrollTop ?? ui.panelBody.scrollTop;
-    const layoutChanged = syncFullscreen(host);
+    const layoutChanged = syncPlayerLayout(host, video);
     const parent = host || document.documentElement;
     for (const element of [ui.root, ui.toolbar, ui.panel, ui.dict, ui.phraseButton]) {
       if (element.parentElement !== parent) parent.appendChild(element);
@@ -865,7 +893,7 @@
     ui.phraseButton.hidden = false;
     const rect = selection.getRangeAt(0).getBoundingClientRect();
     const button = ui.phraseButton.getBoundingClientRect();
-    const right = ui.splitFullscreen && !ui.panel.contains(anchor) ? ui.panel.getBoundingClientRect().left : window.innerWidth;
+    const right = ui.splitVideo && !ui.panel.contains(anchor) ? ui.panel.getBoundingClientRect().left : window.innerWidth;
     ui.phraseButton.style.left = `${Math.max(8, Math.min(rect.left, right - button.width - 8))}px`;
     ui.phraseButton.style.top = `${Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - button.height - 8))}px`;
   }
@@ -1359,7 +1387,7 @@
   }
 
   function placeDict(anchor) {
-    const width = ui.splitFullscreen && !ui.panel.contains(anchor) ? ui.panel.getBoundingClientRect().left : window.innerWidth;
+    const width = ui.splitVideo && !ui.panel.contains(anchor) ? ui.panel.getBoundingClientRect().left : window.innerWidth;
     if (typeof lmPlaceDictionary === "function") {
       lmPlaceDictionary(ui.dict, anchor, { width, height: window.innerHeight });
       return;
@@ -1404,7 +1432,7 @@
     delete ui.dict.dataset.anchorSide;
     ui.dict.classList.toggle("lm-prime-panel-popup", ui.panel.contains(wordEl));
     ui.dict.classList.remove("lm-hidden");
-    const parent = ui.fullscreenHost || document.documentElement;
+    const parent = ui.playerHost || document.documentElement;
     if (ui.dict.parentElement !== parent) parent.appendChild(ui.dict);
     ui.dict.scrollTop = 0;
     const preview = !cached && dictionarySession?.preview(query);
