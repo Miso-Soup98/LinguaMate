@@ -161,7 +161,7 @@ class Element extends Events {
   releasePointerCapture() {}
 }
 
-function primeHarness({ deferredLookup = false, deferredTranslation = false, deferredSettings = false, initialVocab = [], vocabErrors = {}, settings = {}, textTracks = [], japaneseTokens, lookupResult } = {}) {
+function primeHarness({ deferredLookup = false, deferredTranslation = false, deferredSettings = false, initialVocab = [], vocabErrors = {}, settings = {}, textTracks = [], japaneseTokens, lookupResult, wordPreview } = {}) {
   const document = new Events();
   document.createElement = (tag) => new Element(tag, document);
   document.createTextNode = (text) => { const node = new Element("#text", document, 3); node._text = text; return node; };
@@ -212,6 +212,8 @@ function primeHarness({ deferredLookup = false, deferredTranslation = false, def
         if (message.type === "LM_LOOKUP") {
           if (deferredLookup) pendingLookups.push({ message, callback });
           else callback({ ok: true, result: lookupResult || { word: message.word, translation: `translation:${message.word}` } });
+        } else if (message.type === "LM_WORD_PREVIEW" && wordPreview) {
+          callback({ ok: true, glosses: message.lines.map(wordPreview) });
         } else if (message.type === "LM_JA_ANALYZE") {
           callback(japaneseTokens ? { ok: true, tokens: typeof japaneseTokens === "function" ? japaneseTokens(message.text) : japaneseTokens } : { ok: false, error: "fixture_analysis_unavailable" });
         } else if (vocabErrors[message.type]) {

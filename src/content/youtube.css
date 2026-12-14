@@ -348,6 +348,9 @@ html.lm-hide-yt-captions .caption-window {
 .lm-example-translation { font-size: 12px; color: #cdeee5; }
 .lm-card-morphology { margin-top: 10px; font-size: 12px; }
 .lm-card-morphology summary { color: var(--lm-accent); cursor: pointer; }
+.lm-card-original { margin-top: 4px; color: var(--lm-muted); font-size: 12px; }
+.lm-card-original summary { cursor: pointer; }
+.lm-card-expression { margin-top: 8px; max-width: 100%; overflow-wrap: anywhere; }
 .lm-card-context-senses { border-left: 2px solid var(--lm-accent); padding-left: 10px; }
 
 .lm-panel {

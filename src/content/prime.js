@@ -12,6 +12,7 @@
     lastTickMs: null,
     peeking: false,
     vocab: [],
+    vocabReady: false,
     known: {},
     token: 0,
     fullTrack: false,
@@ -1408,13 +1409,14 @@
     const word = phrase?.surface || wordEl.dataset.word;
     const from = wordEl.dataset.lang || state.settings.learningLang;
     const japaneseHint = languageMatches(from, "ja") ? phrase ? phrase.hint || { surface: word, isPhrase: !phrase.lookupForm } : japaneseForWord(wordEl) : undefined;
-    const cue = state.cues[Number(wordEl.closest("[data-index]")?.dataset.index ?? (state.activeIndex >= 0 ? state.activeIndex : state.index))];
+    const cueIndex = Number(wordEl.closest("[data-index]")?.dataset.index ?? (state.activeIndex >= 0 ? state.activeIndex : state.index));
+    const cue = state.cues[cueIndex];
     const context = phrase?.context || cue?.text || "";
     const query = { word, from, to: state.settings.nativeLang, context, staged: true, ...(japaneseHint ? { japanese: japaneseHint } : {}) };
-    return { query, cue, japaneseHint };
+    return { query, cue, cueIndex, japaneseHint };
   }
 
-  async function showDict(wordEl, phrase = null, previewOnHover = false) {
+  async function showDict(wordEl, phrase = null) {
     contentTimeMs();
     if (!state.settings.enabled || state.adActive || !wordEl?.isConnected) return;
     if (typeof lmJapaneseUi !== "undefined") lmJapaneseUi.stopPronunciation();
@@ -1424,29 +1426,22 @@
     hoverWord = wordEl;
     hoverWord.classList.add("lm-word-active");
     const token = ++lookupToken;
-    const { query, cue, japaneseHint } = dictionaryQuery(wordEl, phrase);
+    const { query, cue, cueIndex, japaneseHint } = dictionaryQuery(wordEl, phrase);
     const { word, from, context } = query;
     if (!dictionarySession && typeof lmCreateDictSession === "function") dictionarySession = lmCreateDictSession(send);
     const cached = dictionarySession?.peek(query);
-    const oldHeight = dictOpen() ? ui.dict.getBoundingClientRect().height : 0;
+    const oldHeight = !cached && dictOpen() ? ui.dict.getBoundingClientRect().height : 0;
     delete ui.dict.dataset.anchorSide;
     ui.dict.classList.toggle("lm-prime-panel-popup", ui.panel.contains(wordEl));
     ui.dict.classList.remove("lm-hidden");
     const parent = ui.playerHost || document.documentElement;
     if (ui.dict.parentElement !== parent) parent.appendChild(ui.dict);
     ui.dict.scrollTop = 0;
-    const preview = !cached && dictionarySession?.preview(query);
-    ui.dict.dataset.preview = String(Boolean(preview && previewOnHover));
     if (!cached) {
+      const preview = dictionarySession?.preview(query);
       ui.dict.innerHTML = `<div class="lm-dict-word">${escapeHtml(word)}</div>${preview ? `<div class="lm-dict-trans">速译 · ${escapeHtml(preview)}</div>` : ""}<div class="lm-empty" role="status">正在查询…</div>`;
-    }
-    placeDict(wordEl);
-    if (!cached) ui.dict.style.minHeight = `${Math.min(oldHeight || 140, parseFloat(ui.dict.style.maxHeight) || 560)}px`;
-    if (preview && previewOnHover) {
-      await new Promise(resolve => setTimeout(resolve, 200));
-      if (token !== lookupToken || !wordEl.isConnected ||
-          !(wordEl.matches(":hover") || ui.dict.matches(":hover"))) return;
-      ui.dict.dataset.preview = "false";
+      placeDict(wordEl);
+      ui.dict.style.minHeight = `${Math.min(oldHeight || 140, parseFloat(ui.dict.style.maxHeight) || 560)}px`;
     }
     const res = cached || await (dictionarySession ? dictionarySession.lookup(query) : send("LM_LOOKUP", query));
     if (token !== lookupToken || hoverWord !== wordEl) return;
@@ -1468,12 +1463,12 @@
     const persistentJapanese = lmJapaneseClient.persistent(japanese);
     const saveForm = persistentJapanese?.lemma || word;
     const detailed = (/^en(?:-|$)/i.test(from) || japanese) && typeof lmWordCard !== "undefined";
-    const entries = (data.entries || []).map((entry) => {
+    const entries = detailed ? "" : (data.entries || []).map((entry) => {
       const items = (entry.items || []).map((item, index) => `<div class="lm-entry"><div class="lm-gloss">${index + 1}. ${japanese && item.gloss ? "译文：" : ""}${escapeHtml(item.gloss || item.definition || "")}</div>${japanese && item.definition && item.gloss && item.definition !== item.gloss ? `<div class="lm-def">原文释义：${escapeHtml(item.definition)}</div>` : ""}${item.example ? `<div class="lm-ex">例：${escapeHtml(item.example)}</div>` : ""}</div>`).join("");
       return `<div class="lm-pos">${escapeHtml(entry.pos || "")}</div>${items}`;
     }).join("");
     ui.dict.innerHTML = `
-      <div class="lm-dict-head"><div><div class="lm-dict-word">${escapeHtml(data.word || word)}</div>${detailed && data.entries?.length ? '<div class="lm-card-muted">词典首义 · 更多含义见下方</div>' : ""}<div class="lm-dict-trans">${escapeHtml(data.translation || "")}</div></div></div>
+      <div class="lm-dict-head"><div><div class="lm-dict-word">${escapeHtml(data.word || word)}</div>${detailed && (data.summaryLabel || data.entries?.length) ? `<div class="lm-card-muted">${escapeHtml(data.summaryLabel || "词典首义 · 更多含义见下方")}</div>` : ""}<div class="lm-dict-trans">${escapeHtml(data.translation || "")}</div></div></div>
       ${japaneseAudio ? lmJapaneseUi.pronunciationHtml(japanese, data.pronunciation, hasOriginal) : String(from).toLowerCase().startsWith("en") ? `<div class="lm-accents">
         <button type="button" data-accent="us">美式<span class="lm-ipa">${escapeHtml(data.phoneticUs || data.phonetic || "")}</span></button>
         <button type="button" data-accent="uk">英式<span class="lm-ipa">${escapeHtml(data.phoneticUk || data.phonetic || "")}</span></button>
@@ -1511,11 +1506,12 @@
     ui.vocabButton = lmBindVocabButton(ui.dict.querySelector(".lm-dict-save"), {
       word: saveForm,
       lang: from,
+      initialVocab: state.vocabReady ? state.vocab : undefined,
       japanese: persistentJapanese,
       send,
-      createItem: () => ({
+      createItem: async () => ({
         word: saveForm,
-        translation: data.translation || "",
+        translation: data.translation || await data.wordTranslation || "",
         phonetic: data.phonetic || "",
         lang: from,
         nativeLang: state.settings.nativeLang,
@@ -1534,8 +1530,11 @@
     });
     if (detailed) {
       const vocabButton = ui.vocabButton;
+      const contextTranslation = !phrase && cue && cue === state.cues[cueIndex] && cue.text === context &&
+        languageMatches(from, state.trackLang || state.settings.learningLang) && query.to === state.settings.nativeLang
+        ? state.native[cueIndex] || "" : "";
       lmWordCard.bind(ui.dict, {
-        data, context, from, to: state.settings.nativeLang, send,
+        data, context, contextTranslation, from, to: state.settings.nativeLang, send,
         isCurrent: () => token === lookupToken,
         onSaveMeaning: (meaning) => vocabButton.saveMeaning(meaning),
         onQuery: (surface) => showDict(wordEl, { surface, context, lookupForm: true }),
@@ -1571,20 +1570,19 @@
 
   function scheduleShow(wordEl) {
     clearTimeout(hideTimer);
-    if (hoverWord === wordEl && dictOpen() && ui.dict.dataset.preview !== "true") { clearTimeout(hoverTimer); pendingHoverWord = null; return; }
+    if (hoverWord === wordEl && dictOpen()) { clearTimeout(hoverTimer); pendingHoverWord = null; return; }
     if (pendingHoverWord === wordEl) return;
     clearTimeout(hoverTimer);
     pendingHoverWord = wordEl;
     // Require a deliberate pause, and keep the current card while crossing words.
-    const hoverQuery = dictionaryQuery(wordEl).query;
-    if (dictionarySession?.peek(hoverQuery) || dictionarySession?.preview(hoverQuery)) {
-      showDict(wordEl, null, true);
+    const delay = dictionarySession?.hoverDelay(dictionaryQuery(wordEl).query) ?? 200;
+    if (!delay) {
+      showDict(wordEl);
       return;
     }
-    const delay = 200;
     hoverTimer = setTimeout(() => {
       pendingHoverWord = null;
-      if (!wordEl.isConnected || !wordEl.matches(":hover")) return;
+      if (!wordEl.isConnected || !wordEl.matches(":hover") || wordEl.closest(".lm-hidden") || window.getSelection?.()?.isCollapsed === false) return;
       showDict(wordEl);
     }, delay);
   }
@@ -1608,7 +1606,7 @@
     }
     if (ui.phraseActive || ui.phraseSelection || ui.phraseButton?.contains(ev.target)) return;
     const word = ev.target.closest?.(".lm-word");
-    if (isPrimeWord(word)) scheduleShow(word);
+    if (isPrimeWord(word) && !word.contains(ev.relatedTarget) && window.getSelection?.()?.isCollapsed !== false) scheduleShow(word);
   }
 
   function onLeave(ev) {
@@ -1633,7 +1631,7 @@
     const word = ev.target.closest?.(".lm-word");
     if (isPrimeWord(word) && (!window.getSelection?.() || window.getSelection().isCollapsed)) {
       ev.preventDefault(); ev.stopPropagation();
-      if (hoverWord !== word || ui.dict.dataset.preview === "true" || !dictOpen() || ui.phraseActive) showDict(word);
+      if (hoverWord !== word || !dictOpen() || ui.phraseActive) showDict(word);
       return;
     }
     if (dictOpen() && !ui.dict.contains(ev.target) && !ui.phraseButton?.contains(ev.target)) hideDict();
@@ -1773,7 +1771,11 @@
       else if (!response.ok) lmNotify(response.error || "设置读取失败，请重试", "error");
     }
     if (area === "local" && (changes.vocab || changes.known)) {
-      if (changes.vocab) state.vocab = changes.vocab.newValue || [];
+      if (changes.vocab) {
+        const latest = changes.vocab.newValue ?? [];
+        state.vocabReady = Array.isArray(latest);
+        if (state.vocabReady) state.vocab = latest;
+      }
       if (changes.known) state.known = changes.known.newValue || {};
       syncWordMarkers();
       ui.vocabButton?.refresh();
@@ -1783,7 +1785,14 @@
   async function boot() {
     const [res, vocab] = await Promise.all([send("LM_GET_SETTINGS"), send("LM_VOCAB_LIST")]);
     if (res.settings) state.settings = lmMergeSettings(res.settings);
-    if (vocab.ok) { state.vocab = vocab.vocab; state.known = vocab.known || {}; }
+    if (vocab.ok) {
+      // A storage event can beat the boot request back to the page.
+      if (!state.vocabReady && Array.isArray(vocab.vocab)) {
+        state.vocab = vocab.vocab;
+        state.vocabReady = true;
+      }
+      state.known = vocab.known || {};
+    }
     if (!res.ok) lmNotify(res.error || "设置读取失败，请刷新页面重试", "error");
     mount();
     requestTrack();

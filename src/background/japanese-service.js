@@ -6,6 +6,7 @@
   let predicateReadingsPromise;
   let pronunciationPromise;
   const shards = new Map();
+  const chineseFiles = new Map();
   const sentences = new Map();
   const baseReadings = new Map();
   const lexicalResults = new Map();
@@ -51,6 +52,63 @@
     const response = await fetch(chrome.runtime.getURL(`src/vendor/jmdict/extended/${name}.json.gz`));
     if (!response.ok) throw new Error("japanese_dictionary_unavailable");
     return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();
+  }
+
+  function chineseLocale(to) {
+    if (!/^zh(?:-|$)/i.test(to)) return "";
+    return /^zh-(?:TW|HK|MO|Hant)(?:-|$)/i.test(to) ? "zh-TW" : "zh-CN";
+  }
+
+  // Common glosses are shared by previews and full cards. Keep only a few
+  // compressed-dictionary partitions resident for rarer words.
+  function chineseFile(locale, bucket = "common") {
+    const key = `${locale}-${bucket}`;
+    let pending = chineseFiles.get(key);
+    if (pending) {
+      chineseFiles.delete(key);
+      chineseFiles.set(key, pending);
+      return pending;
+    }
+    pending = (async () => {
+      const url = chrome.runtime.getURL(`src/vendor/jmdict/zh/${key}.json.gz`);
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("chinese_dictionary_unavailable");
+      const data = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();
+      if (bucket === "common") data.extra = new Set(data.extra);
+      return data;
+    })().catch(() => {
+      if (chineseFiles.get(key) === pending) chineseFiles.delete(key);
+      return null;
+    });
+    return put(chineseFiles, key, pending, 5);
+  }
+
+  const chineseGloss = row => Array.isArray(row) ? row[0] : row || "";
+
+  async function previewChinese(words, readings, to) {
+    const [dict, local] = await Promise.all([dictionary().catch(() => null), chineseFile(chineseLocale(to))]);
+    if (!dict || !local) return words.map(() => "");
+    return words.map((word, i) => {
+      if (local.extra.has(indexKey(word))) return "";
+      const entries = matchingEntries(dict, word, readings[i] || "");
+      // Do not guess between homographs or decompress rare entries on hover preload.
+      if (entries.length !== 1) return "";
+      const entry = entries[0];
+      return chineseGloss(local.entries[entry.id]?.[entry.s[0].sourceIndex]);
+    });
+  }
+
+  async function chineseRows(records, locale, local) {
+    const rows = new Map();
+    await Promise.all(records.map(async (record) => {
+      let row = local?.entries[record.id];
+      if (!row) {
+        const bucket = String(Math.floor(Number(record.id) / 10) % 16).padStart(2, "0");
+        row = (await chineseFile(locale, bucket))?.[record.id];
+      }
+      if (row) rows.set(record.id, row);
+    }));
+    return rows;
   }
 
   function compounds() {
@@ -409,11 +467,17 @@
         (written ? item.a.includes("*") || writtenForms.some((form) => item.a.includes(form)) : indexKey(item.t) === key));
       if (!allowed.length) return null;
       const possibleForms = written ? writtenForms : entry.k;
-      const senses = entry.s.filter((sense) => allowed.some((item) => {
-        if (!sense.r.includes("*") && !sense.r.includes(item.t)) return false;
-        if (!possibleForms.length) return sense.k.includes("*");
-        return possibleForms.some((form) => (sense.k.includes("*") || sense.k.includes(form)) && (item.a.includes("*") || item.a.includes(form)));
-      }));
+      // This index must refer to JMdict's original sense, even after reading
+      // restrictions, part-of-speech sorting and suru filtering below.
+      const senses = [];
+      entry.s.forEach((sense, sourceIndex) => {
+        const valid = allowed.some((item) => {
+          if (!sense.r.includes("*") && !sense.r.includes(item.t)) return false;
+          if (!possibleForms.length) return sense.k.includes("*");
+          return possibleForms.some((form) => (sense.k.includes("*") || sense.k.includes(form)) && (item.a.includes("*") || item.a.includes(form)));
+        });
+        if (valid) senses.push({ ...sense, sourceIndex });
+      });
       return senses.length ? { ...entry, r: allowed, s: senses } : null;
     }).filter(Boolean);
   }
@@ -566,15 +630,48 @@
     return notes;
   }
 
+  // Short combinations classified under a verb rather than a separate entry.
+  const studyExpressions = {
+    "薬を飲む": ["服药；吃药", "服藥；吃藥"],
+    "薬をのむ": ["服药；吃药", "服藥；吃藥"],
+    "水を飲む": ["喝水", "喝水"],
+    "休暇を取る": ["休假", "休假"],
+    "休みを取る": ["请假；休息", "請假；休息"],
+    "休暇をとる": ["休假", "休假"]
+  };
+
+  async function findExpression(analysis, context, local, locale) {
+    if (!local || !context || context.length > 12000 || !analysis.start ||
+        !/^(動詞|形容詞)$/.test(analysis.pos) || !context.startsWith(analysis.surface, analysis.start)) return null;
+    const tokens = await analyze(context);
+    const at = tokens.findIndex(t => t.start === analysis.start && t.surface === analysis.surface);
+    let best = null;
+    for (let i = at - 1; i >= 0 && i >= at - 6; i--) {
+      if (tokens[i].pos === "記号" || !tokens[i].isWordLike) break;
+      const form = context.slice(tokens[i].start, analysis.start) + analysis.lemma;
+      const custom = studyExpressions[form]?.[locale === "zh-TW" ? 1 : 0];
+      const text = custom || local.phrases[form];
+      if (text) best = { form, text, custom: Boolean(custom) };
+    }
+    return best;
+  }
+
   async function lookup(word, to, context, hint, staged = false) {
     const surface = normalized(word).trim();
     if (!surface || surface.length > 500) throw new Error("invalid_word");
-    const analysis = await resolveAnalysis(surface, String(context || ""), hint);
+    context = String(context || "");
+    const locale = chineseLocale(to);
+    const [analysis, local] = await Promise.all([
+      resolveAnalysis(surface, context, hint),
+      locale ? chineseFile(locale) : null
+    ]);
     const lexicalKey = JSON.stringify([analysis.lemma, analysis.baseReading, analysis.pos, analysis.posDetail]);
     const remembered = lexicalResults.get(lexicalKey);
     let dict = remembered?.dictionary || await dictionary().catch(() => null);
     let lexical = remembered?.lexical || (dict ? lexicalEntries(dict, analysis) : { entries: [], headword: analysis.lemma });
-    if (!remembered) {
+    const completeCommon = local && lexical.entries.length && lexical.headword === analysis.lemma &&
+      !local.extra.has(indexKey(analysis.lemma));
+    if (!remembered && !completeCommon) {
       // Commonness is a learning hint, not a filter on the meanings of a word.
       const [noun, verb] = analysis.parts || [];
       const extendedKey = noun?.pos === "名詞" && noun.posDetail?.[0] === "サ変接続" && verb?.lemma === "する" && analysis.lemma === noun.lemma + "する"
@@ -590,47 +687,76 @@
         { lexical, dictionary: { tags: dict.tags, date: dict.date } }, 300);
     }
     const records = lexical.entries;
-    const chosen = records;
-    const entries = chosen.flatMap((record) => record.s.map((sense, index) => ({
-      pos: sense.p.map((tag) => dict.tags[tag] || tag).join(" / "),
-      posLabel: [...new Set(sense.p.map((tag) => /^v/.test(tag) ? (tag === "vi" ? "自动词" : tag === "vt" ? "他动词" : "动词") :
-        /^adj/.test(tag) ? "形容词" : /^n(?:-|$)/.test(tag) ? "名词" : tag === "adv" ? "副词" : tag === "prt" ? "助词" : tag === "exp" ? "固定表达" : dict.tags[tag] || tag))].join(" / "),
-      entryId: record.id,
-      senseId: `${record.id}:${index}`,
-      reading: record.r.map((reading) => lmJapanese.toHiragana(reading.t)).join(" / "),
-      items: [{ definition: sense.g.join("; "), usage: (sense.i || []).join("; "), example: "", synonyms: [] }]
-    })));
-    // The dictionary is authoritative for lexical meanings. Online text is
-    // labelled separately and never treated as a structured dictionary entry.
-    const definitions = entries.map((entry) => entry.items[0].definition);
-    const [translated, glosses] = await Promise.all([
-      definitions.length ? Promise.resolve({ text: "" }) : bounded(translateText(analysis.surface, "ja", to), { text: "" }),
-      /^en(?:-|$)/i.test(to) ? Promise.resolve(definitions) : staged ? Promise.resolve(definitions.map((definition) =>
-        typeof cacheGet === "function" ? cacheGet(`t:en:${to}:${definition.replace(/\s+/g, " ").trim()}`)?.text || "" : "")) : bounded(translateLines(definitions.slice(0, 6), "en", to), [])
-    ]);
-    entries.forEach((entry, index) => { entry.items[0].gloss = glosses[index] || ""; });
-    if (chosen.length === 1) analysis.entryId = String(chosen[0].id);
-    if (!analysis.baseReading && chosen.length === 1 && chosen[0].r.length === 1) {
-      analysis.baseReading = lmJapanese.toHiragana(chosen[0].r[0].t) + (lexical.headword !== analysis.lemma ? "する" : "");
+
+    if (records.length === 1) analysis.entryId = String(records[0].id);
+    if (!analysis.baseReading && records.length === 1 && records[0].r.length === 1) {
+      analysis.baseReading = lmJapanese.toHiragana(records[0].r[0].t) + (lexical.headword !== analysis.lemma ? "する" : "");
     }
     analysis.termKey = lmJapanese.termKey(analysis);
     analysis.grammarNotes = grammarNotes(analysis);
-    const pronunciation = await pronunciationFor(analysis, chosen);
-    const dictionaryTranslation = glosses[0] || definitions[0] || "";
+    const [localized, expression, pronunciation] = await Promise.all([
+      locale ? chineseRows(records, locale, local) : null,
+      locale ? findExpression(analysis, context, local, locale) : null,
+      pronunciationFor(analysis, records)
+    ]);
+    const entries = records.flatMap((record) => record.s.map((sense) => {
+      const row = localized?.get(record.id)?.[sense.sourceIndex];
+      return {
+        pos: sense.p.map((tag) => dict.tags[tag] || tag).join(" / "),
+        posLabel: [...new Set(sense.p.map((tag) => /^v/.test(tag) ? (tag === "vi" ? "自动词" : tag === "vt" ? "他动词" : "动词") :
+          /^adj/.test(tag) ? "形容词" : /^n(?:-|$)/.test(tag) ? "名词" : tag === "adv" ? "副词" : tag === "prt" ? "助词" : tag === "exp" ? "固定表达" : dict.tags[tag] || tag))].join(" / "),
+        entryId: record.id,
+        senseId: `${record.id}:${sense.sourceIndex}`,
+        reading: record.r.map((reading) => lmJapanese.toHiragana(reading.t)).join(" / "),
+        items: [{ definition: sense.g.join("; "), gloss: chineseGloss(row),
+          usage: (Array.isArray(row) && row[1]) || (sense.i || []).join("; "), example: "", synonyms: [] }]
+      };
+    }));
+    const english = /^en(?:-|$)/i.test(to);
+    if (!locale && entries.length) {
+      const definitions = entries.map((entry) => entry.items[0].definition);
+      const glosses = english ? definitions : staged ? definitions.map((definition) =>
+        typeof cacheGet === "function" ? cacheGet(`t:en:${to}:${definition.replace(/\s+/g, " ").trim()}`)?.text || "" : "") :
+        await bounded(translateLines(definitions.slice(0, 6), "en", to), []);
+      entries.forEach((entry, index) => { entry.items[0].gloss = glosses[index] || ""; });
+    }
+    const first = entries[0]?.items[0];
+    const customPhrase = locale && Object.hasOwn(studyExpressions, surface)
+      ? studyExpressions[surface][locale === "zh-TW" ? 1 : 0] : "";
+    const dictionaryTranslation = expression?.text || customPhrase || first?.gloss || (!locale && first?.definition) || "";
+    // A direct translation belongs to the original Japanese word, never to a
+    // particular English definition. Keep unaligned senses in their source form.
+    const directWord = locale && staged && !dictionaryTranslation ? analysis.surface : "";
+    const translated = dictionaryTranslation || directWord ? "" :
+      (await bounded(translateText(analysis.surface, "ja", to), { text: "" })).text;
+    let translationSource = translated || directWord ? "在线翻译" : "";
+    let summaryLabel = "";
+    if (locale) {
+      if (expression || customPhrase || first?.gloss) {
+        const attribution = "Tomoshi (Y1Z) 中文释义 · CC BY-SA 4.0";
+        translationSource = expression?.custom || customPhrase
+          ? (entries.some(entry => entry.items[0].gloss) ? `语伴日语搭配 / ${attribution}` : "语伴日语搭配")
+          : attribution;
+        summaryLabel = expression ? `本句搭配 · ${expression.form}` : entries.length > 1 ? "中文首义 · 更多含义见下方" : "中文释义";
+      } else if (translated || directWord) summaryLabel = "日语原词直译";
+    } else if (first) {
+      translationSource = english || !staged && !first.gloss ? "词典原始英文释义" : "词典释义的机器翻译";
+    }
     return {
-      word: surface, translation: dictionaryTranslation || translated.text || "", phonetic: analysis.baseReading || analysis.reading,
-      senses: [], entries, japanese: analysis, pronunciation, context: context || "",
+      word: surface, translation: dictionaryTranslation || translated || "", phonetic: analysis.baseReading || analysis.reading,
+      translationSource, summaryLabel, expression: expression?.form || "", directWord,
+      senses: [], entries, japanese: analysis, pronunciation, context,
       dictionarySource: dict ? "JMdict / EDRDG" : "", dictionaryUrl: "https://www.edrdg.org/jmdict/j_jmdict.html",
       dictionaryDate: dict ? dict.date : "", dictionaryAvailable: Boolean(dict),
       dictionaryHeadword: lexical.headword,
-      dictionaryMatched: records.length > 0, dictionaryAlternatives: Math.max(0, records.length - chosen.length),
-      translationSource: definitions.length ? (/^en(?:-|$)/i.test(to) || !staged && !glosses[0] ? "词典原始英文释义" : "词典释义的机器翻译") : translated.text ? "在线翻译" : "",
-      lookupNotice: !dict ? (translated.text ? "本地词典暂时无法载入；目前仅显示在线译文，可刷新页面后重试。" : "本地词典暂时无法载入，在线翻译也未返回结果，请刷新页面后重试。") : records.length ?
-        (lexical.headword !== analysis.lemma ? `「${analysis.lemma}」参考「${lexical.headword}」的する用法。` : "") + "词典义项不等于本句含义。可对照原句译文，选择本句义项收藏；更多义项展开后翻译。" :
+      dictionaryMatched: records.length > 0, dictionaryAlternatives: 0,
+      lookupNotice: customPhrase || expression ? "" : directWord ? "此词暂无匹配的中文释义，原词直译仅供参考。" :
+        !dict ? (translated ? "本地词典暂时无法载入；目前仅显示在线译文，可刷新页面后重试。" : "本地词典暂时无法载入，在线翻译也未返回结果，请刷新页面后重试。") : records.length ?
+        (lexical.headword !== analysis.lemma ? `「${analysis.lemma}」参考「${lexical.headword}」的する用法。` : "") + "可对照原句译文，选择适合本句的义项收藏。" :
         analysis.nounSuffix ? "词典未单列这个复合词。可点选组成部分，或展开「词形与语法」查看接尾词的用法。" :
-        translated.text ? "未找到匹配词条；当前仅有机器译文，不代表它是正确的日语词。自动字幕可能识别错字或漏词，请结合整句核对，必要时校正原文。" : "未找到匹配词条，在线翻译暂不可用。请核对原字幕是否识别有误，也可划选完整词组查询。"
+        translated ? "未找到匹配词条；当前仅有机器译文，不代表它是正确的日语词。自动字幕可能识别错字或漏词，请结合整句核对，必要时校正原文。" : "未找到匹配词条，在线翻译暂不可用。请核对原字幕是否识别有误，也可划选完整词组查询。"
     };
   }
 
-  globalThis.lmJapaneseService = { analyze, lookup, matchingEntries, audioReadings, recordingUrl };
+  globalThis.lmJapaneseService = { analyze, lookup, matchingEntries, audioReadings, recordingUrl, previewChinese };
 })();

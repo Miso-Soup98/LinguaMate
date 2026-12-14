@@ -1,224 +1,189 @@
 # 语伴 LinguaMate
 
-在 YouTube 和 Amazon Prime Video 上用双语字幕、悬停词典和生词本学习外语的 Chrome 插件。
+在 YouTube 和 Amazon Prime Video 上看双语字幕、查词、收藏例句，用视频原声练习英语和日语跟读。
 
-A Chrome extension for learning languages on YouTube and Amazon Prime Video with bilingual subtitles, a hover dictionary, and a vocabulary notebook.
+Study with bilingual subtitles, look up words, save lines and practise English or Japanese shadowing on YouTube and Amazon Prime Video.
+
+[中文](#中文) · [English](#english) · [本地检查 / Local checks](#local-checks)
 
 ## 中文
 
-### 能做什么
+### 安装与更新
 
-- YouTube 和 Amazon Prime Video 双语字幕：学习语言加母语对照
-- 优先使用视频自带字幕；没有对应语言时，用 YouTube 翻译轨道生成译文
-- 鼠标悬停单词即可查词，卡片包含音标、美式 / 英式朗读、词性、释义和例句
-- 右键单词直接加入生词本
-- 单词卡显示收藏状态：点击加入生词本，再次点击移除，并显示操作结果
-- 设置、查词、收藏、删除和复习都有明确的成功或失败反馈；Prime Video 设置会实时生效
-- 听写模式：字幕默认隐藏，鼠标悬停才显示
-- 逐句暂停，以及 A / S / D 上一句、重播、下一句（按住可预览）
-- 右侧字幕列表会随页面滚动，不挡住推荐视频
-- Prime Video 窗口和全屏模式都为右侧字幕栏预留空间。画面在左侧按原比例缩放，收起字幕栏可恢复原宽
-- Prime Video 字幕栏自动跟随当前字幕。向上滚动可暂停跟随，点击「继续跟随」恢复
-- Prime Video 插播广告时暂停正片字幕与跟随，保留已加载列表；广告后恢复正片时间，字幕跳转和收藏时间也会换算（1.9.1）
-- 修复 Prime Video 播放器无法识别、字幕先于界面返回导致启动失败的问题（1.9.2）
-- 适配新版 Prime Video 广告倒计时；重新读取字幕后仍保留已识别的广告时间校正（1.9.3）
-- Prime Video 查词需短暂停留，快速划过单词不会反复闪卡
-- 打开或关闭播放器 CC 时自动重新读取字幕
-- 生词本、间隔重复闪卡，可导出 CSV / Anki
-- 完整 JSON 备份与恢复，保留词条、掌握记录和复习进度；支持合并或确认后替换
-- 任意网页：右键「用语伴查阅」或「用语伴阅读」
+需要 Chrome 116 或更新版本。直接下载 ZIP 即可，无需安装 Git 或注册 GitHub 账号。
 
-### 影子跟读（1.16.0）
+1. 打开 [LinguaMate 仓库](https://github.com/Miso-Soup98/LinguaMate)，选择 **Code → Download ZIP**。
+2. 解压 `LinguaMate-main.zip`。Windows 可右键选择「全部解压缩」，macOS 双击即可。找到能直接看到 `manifest.json` 的文件夹。
+3. 在 Chrome 地址栏输入 `chrome://extensions`，打开右上角的**开发者模式**。点击**加载已解压的扩展程序**，选中上一步的文件夹。
+4. 从 Chrome 工具栏的拼图菜单固定语伴。打开语伴，设置「学习语言」和「母语 / 译文」，再打开或刷新视频页。
 
-在 YouTube 或 Prime Video 播放英语或日语音轨，并为语伴选择同语言字幕。点侧栏的「跟读」可从播放位置选句，也可以点任意字幕行上的「跟读」。
+**更新已安装的语伴**需要把新版文件覆盖到 Chrome 原先加载的目录，在 `chrome://extensions` 点击语伴的重新加载按钮，核对版本号，再刷新视频页。另存到新文件夹不会自动更新原目录。换电脑前可先做[完整备份](#收藏与备份)。
 
-1. 先点「听原声」熟悉节奏，再选这一句或连续 2–3 句。片段最长 18 秒。
-2. **同步跟读**在原声开始时跟着开口，尽量只落后几个音。**听后复述**先播放原声，再暂停画面留出说话时间，可以点「说完了」提前结束该轮。
-3. 可选原速或慢速、练习轮数和字幕提示。日语可加假名注音。建议先看字慢练，再用原速和「开口时隐藏」复练。
-4. 勾选「录制我的声音」后，首次使用需给语伴授权麦克风。戴耳机可以减少原声串进录音。每轮可回听、下载或删除，也可以用「原声 → 我的录音」连续对照。切换视频前，可以下载想保留的录音。
+### 字幕与播放
 
-录音在本机处理，留在当前视频页。插播广告时本轮练习会停止，等正片恢复后可以重练。离开练习面板或按 Esc 可停止练习。
+| 操作 | YouTube | Prime Video |
+| --- | --- | --- |
+| 开始学习 | 播放有字幕的视频。没有读到正文时，可切换一次播放器的 CC | 在 Prime 播放器里打开与学习语言一致的字幕 |
+| 查看译文 | 优先读取母语字幕或平台翻译轨，缺失的行再单独翻译 | 根据读取到的学习语言字幕逐句翻译，优先处理当前播放位置附近的内容 |
+| 回到正在播放的句子 | 在侧栏点击「回到当前字幕」 | 向上滚动暂停自动跟随，点击「继续跟随」恢复 |
+| 给侧栏留出空间 | 全屏时在右侧分栏，进出全屏保留字幕列表位置 | 窗口和全屏模式下，画面按原比例缩放到左侧。点击「收起」恢复原宽，点击「语伴」重新展开 |
 
-### YouTube 日语原声校对（1.14.0）
+点击字幕行的时间戳可跳转播放。按 **A / S / D** 分别跳到上一句、重播当前句、跳到下一句，按住可暂停预览，松开继续。打开「逐句暂停」可在每句结束时停下。打开「听写模式」后，画面上的字幕默认隐藏，悬停时显示。
 
-播放日语音轨并打开语伴的日语字幕栏，点击顶部的「开启原声校对」。播放过目标句后，点击该行的「原声校对本句」。如果还没录全，点击「重播本句并校对」即可补录。支持最长 18 秒的字幕。
+**连续观看与回放（1.16.0–1.17.5）**
 
-- 「回听本句」播放选中的音频。面板分别显示原字幕、日文听写和听到的假名。
-- 听写和字幕有出入时，可以「采用听写并重译」，也可以用「校正原文」自行修改。点「查看原字幕」可以恢复。
-- 只有整句读音能唯一对应词典候选时，语伴才提供注音替换。听写与原文一致且假名识别置信度较高时，自动更新这一句的注音。点击「恢复词典注音」可撤销。
-- 默认关闭。开启后只在内存暂存播放器最近约 30 秒的声音。首次校对从 Hugging Face 下载约 440 MB 模型并缓存在本机。语音识别在本机完成，采用新原文后的翻译沿用已有翻译服务。需要 Chrome 116 或更新版本；初次下载速度和每句识别耗时取决于网络和电脑性能。
+- **Prime 连播**时，语伴识别到新一集后会清空上一集的字幕和译文，并忽略稍后才返回的旧字幕。语伴还会过滤预告片、预加载场景、重复字幕层和其他语言的字幕，减少混入无关台词的情况。
+- **在 Prime 上回看**时，语伴按时间戳复用已读字幕和译文，把漏读的句子按时间插回原处。从旧字幕行收藏单词时，保存该行的时间。识别到插播广告后，语伴暂停正片字幕和跟随，广告结束后重新对齐正片时间。
+- 播放**长视频**时，语伴优先为 Prime 侧栏里看得见的字幕和相邻行启用查词，减少内存占用。两个平台都会合并重复请求，译文返回时只更新相应字幕行。
+- 在 **YouTube 切换视频**后，语伴忽略旧字幕，临时重读失败时保留同一视频已有的字幕。在同一标签页刷新普通视频时，如果播放器从头开始，语伴会尝试恢复上次进度。带起播时间的链接和直播除外。
 
-### 加载与连续查词（1.11.1）
+### 在 Prime Video 保存字幕文档
 
-- YouTube 和 Prime Video 合并重复字幕请求，复用成功加载的内容；同一字幕轨道再次到达时保留原文、译文及正在查阅的单词。YouTube 临时重读失败时保留已有字幕，切换视频后丢弃旧响应。
-- 译文到达时只更新对应字幕行，避免重建原文、打断查词或原文校正。长视频的双语字幕按时间索引对齐；Prime 优先翻译当前播放位置附近的字幕，跳转后调整队列。
-- 两个平台统一为首次悬停约 220 毫秒、连续切词约 120 毫秒；快速划过不会换卡，点击单词立即查询。当前查阅词会高亮，日语注音内移动不会重新计时。
-- 修复 YouTube 透明区域挡住相邻单词的问题。卡片在加载前选定显示方向，内容展开时保持靠近单词的一边固定，并限制在窗口内。
-- 刚查过的词按语言、原句和日语词形缓存，返回时直接显示；重复原句与释义翻译共用请求。失败可重试，收藏状态继续从生词本确认。
+在侧栏打开「字幕」，**换集或刷新前**点击列表上方的保存按钮。根据播放器提供的字幕，按钮会显示以下两种状态。
 
-### 英语与日语单词卡（1.11.0）
-
-- 参考 [Language Reactor 官方指南](https://www.languagereactor.com/help/basic)及实际词典交互，YouTube 和 Prime Video 共用新的单词卡：本句参考、词典义项、例句、词形语法、外部词典与词组查询。
-- 保留词典返回的全部义项、英文原文和日语用法说明，取消英语每个词性仅两条、日语每词条仅三条的截断。首屏展示六项，点击「更多义项」继续查看并翻译；卡片先显示词典数据，不等待网络释义翻译。
-- 原句及其机器译文独立显示。对英日词条，使用英文原句或日语原句的英文译文，与词典定义、用法和例句进行词语匹配；有明确匹配线索时显示最多两个「语境相关义项 · 待确认」。例如「薬を飲む」可关联词典里的 `to take (medicine)`。这是有限的词语匹配，不是 AI 语义消歧，不能保证句中含义；没有线索时不猜测。
-- 「收藏此义项」保存你选定的解释；词条已存在时更新释义并保留复习进度。底部原有收藏按钮继续支持加入／移除。语境参考中的释义片段也可单独收藏。
-- 英语保留词典例句并支持翻译；根据词典的词形关系以及已知不规则形式查验原形，保留同形词的其他解释。日语继续保留假名、辞书形、活用与读音限制，词形信息可展开查看。
-- 卡片内可以查询完整词组或手动校正查询文本，不改写平台字幕。提供 Cambridge、Wiktionary、Jisho、Weblio 入口供进一步核对。
-- 原句、例句和释义翻译失败均提供重试；原文释义仍可阅读。只翻译正在查看的释义及少量语境候选，切换单词后过期结果不会覆盖新卡片。
-
-日语语境匹配会把当前原句送到现有翻译服务获取英文参考，释义中文仍为机器翻译。自动字幕的错字、缺词仍需核对原文；本次不提供 Language Reactor 的 AI 语法解释能力，也不要求新的 API Key。
-
-### 日语学习（1.11.0）
-
-- 根据紧邻的活用和助词处理常见多音字：动词过去式「た／だ」＋「後」＋「に／で」读作 `あと`。只在这类明确结构中覆盖词典读音，不改动「後ろ」等其他词形（1.11.2）。
-- 将学习语言设为「日本語」。YouTube、Prime Video 和网页阅读会在本地按词典分词，把「食べませんでした」「食べちゃった」等完整活用链连接到「食べる」，保留字幕原文。
-- 日语词卡显示辞书形、字幕形式、假名、词性和活用。可能、被动、尊敬等不能仅凭形式确定的解释会列出候选，需结合原句判断。IPADIC 没有提供可靠原形关系的独立词条会保留原词，不强行还原。
-- 注音可选「全部」「仅未掌握」「悬停显示」「关闭」，设置后即时生效。默认仅未掌握；加入生词本不会自动视为已经掌握。
-- 划选同一行中的词组后，点击「查询所选内容」查整段表达；假名注音不会混进查询。部分词语和整段短语会按选区保存。
-- 收藏以辞书形和读音关联活用，同形异读分开，收藏时保留最多 20 条词形与原句。已有词条和复习进度可继续使用，完整 JSON 备份包含这些日语字段。
-- 生词本可搜索假名和字幕里的活用；日语闪卡增加「看汉字回忆读音」「看活用回忆辞书形」两种题型，原有释义题型继续可用。
-- 日语自动字幕会清理妨碍分词的空格；有词典依据的汉字复合名词（如「気象衛星」「最大瞬間風速」）按完整词查询。原文中的错字不会被悄悄替换。播放字幕保留平台每条原始时间点，处理自动字幕滚动窗口的重叠，避免合并成 8～12 秒长段造成跟随迟缓（1.10.1）。
-- YouTube 优先读取整条母语字幕或平台译文轨道，按时间重叠完整对齐；轨道缺失时才翻译可见行和播放位置附近的字幕，同时最多两个请求。手动重译优先于后台预读，字幕切换不等待翻译。
-- 工具栏明确显示「译文：开／关」，侧栏可点击「显示全部译文」。即使全局译文关闭，「整句重译」也会单独显示该句的进度、结果和失败提示；其他句子沿用原设置，再关闭全局译文可隐藏全部结果（1.10.1）。
-- YouTube 日语字幕显示来源提示，每行提供「校正原文」和「整句重译」。修改后会重新分词、注音和翻译，可查看或恢复原字幕。校正只保留在当前页面会话；刷新页面后重新读取平台原字幕。
-- 词卡优先显示词典义项的翻译，保留原始英文释义；助词和「～ていく／～てくる」等表达增加中文用法说明。没有匹配词条时会提示核对自动字幕，不把机器译文当作已确认词义。
-- 词典扩充至 218,930 条 JMdict 英文词条（2026-10-19 快照）；常用词仍单独用于词频标记。扩充释义分为 32 个本地文件，查词时按需读取，最多缓存 4 份；普通语言不加载日语词典。专名、新词和语音识别错误仍可能查不到，机器翻译也不保证能还原缺失的原话。
-
-本地分析不发送字幕到词典供应方；查询中文释义、句子译文和在线朗读仍使用原有在线服务。词典、许可证及更新方法见 [第三方数据说明](THIRD_PARTY_NOTICES.md)。
-
-### 范围
-
-- 用于 YouTube、Amazon Prime Video 和普通网页。在 Amazon 播放器里打开要学习的字幕后，语伴会自动接上。Netflix 字幕受版权和 DRM 保护，本插件不会拦截或复制。
-
-### 安装
-
-不需要安装 Git，也不需要注册 GitHub 账号。用浏览器把项目下载成一个压缩包即可。
-
-1. 用 Chrome 打开这个页面：<https://github.com/Miso-Soup98/LinguaMate>
-2. 点绿色的 **Code** 按钮。
-3. 在弹出的菜单最下方点 **Download ZIP**。浏览器会下载一个名叫 `LinguaMate-main.zip` 的文件，一般在「下载」文件夹里。
-4. 把这个压缩包解压。
-   - Windows：右键压缩包，选「全部解压缩」，记住解压出来的文件夹。
-   - Mac：双击压缩包，会得到一个文件夹。
-5. 打开解压出来的文件夹，确认里面能直接看到 `manifest.json`。不要选再套一层的外层空文件夹，也不要选还没解压的 `.zip` 文件。
-6. 在 Chrome 地址栏输入 `chrome://extensions` 并回车。
-7. 打开页面右上角的 **开发者模式**。
-8. 点左上角 **加载已解压的扩展程序**。
-9. 在弹窗里选中第 5 步那个包含 `manifest.json` 的文件夹，然后点「选择文件夹」。
-10. 安装成功后，语伴会出现在扩展列表里。点 Chrome 工具栏的拼图图标，把语伴固定到工具栏，以后更好找。
-
-然后打开一个带字幕的 YouTube 视频。点语伴图标，把「学习语言」设成视频的语言，把「母语 / 译文」设成你的母语。
-
-以后想更新到新版本：下载 ZIP 并解压后，把新版文件复制到当初加载的那个插件文件夹里，覆盖旧文件。回到 `chrome://extensions`，在语伴卡片上点刷新按钮，再刷新视频页。只解压到新文件夹然后点刷新，不会改变 Chrome 已加载的路径；如果移动了插件目录，需要重新选择加载目录。插件版本可以在扩展管理页查看。
-
-备份生词：打开「生词本 / 闪卡」，展开「完整备份与恢复」，点击导出 JSON。恢复时先选备份文件，确认预览数量，再选择恢复方式；默认合并并保留现有同词的复习进度，替换会要求再次确认。CSV / Anki 导出用于学习工具交换，完整迁移请使用 JSON 备份。
-
-### 快捷键
-
-| 按键 | 作用 |
+| 按钮 | 保存范围 |
 | --- | --- |
-| A | 上一句。按住会暂停预览 |
-| S | 重播当前句。按住会暂停预览 |
-| D | 下一句。按住会暂停预览 |
-| 悬停单词 | 打开词典卡片 |
-| 右键单词 | 直接加入生词本 |
+| 保存整集字幕 | 已识别到该集正片字幕轨，可以包含尚未播放的台词 |
+| 保存已读取字幕 | 仅保存本次已读到的内容，跳过或尚未加载的片段可能缺失 |
 
-### 权限说明
+下载的 HTML 文档包含标题、来源链接、时间戳和按时间排列的学习语言原文，可在浏览器离线阅读。日语文档会在汉字上方加注假名，即使播放时关闭了注音。未能注音的汉字保留原文。想单独保留某一句及其译文，可用「保存句子」。
 
-- `storage`：保存设置和生词
-- `contextMenus` / `activeTab` / `scripting`：网页阅读
-- YouTube、翻译接口和词典接口：拉取字幕、词义和读音
+### 英语和日语影子跟读
+
+1. 在 YouTube 或 Prime Video 播放英语或日语音轨，选择同语言字幕。打开侧栏的「跟读」并点击「用播放位置选句」，也可以直接点字幕行上的「跟读」。
+2. 选择 1–3 句，片段总长最多 18 秒。点击「听原声」熟悉节奏，再设置速度、轮数和字幕提示。日语可显示假名。
+3. 选**同步跟读**，跟着原声开口。选**听后复述**，听完原声后在画面暂停时复述，可点「说完了」提前结束本轮。
+4. 需要录音时勾选「录制我的声音」，首次使用按提示授权麦克风。可逐轮回听、与原声对比、下载或删除。录音留在当前视频页，换视频或刷新前请下载要保留的录音。
+
+点「字幕」可停止跟读并回到字幕列表，按 **Esc** 也可停止练习。遇到广告时当前轮次会中断，正片恢复后可点「重练中断的一轮」。
+
+### 单词卡和日语学习
+
+**1.18.0 的日语词卡**支持简体和繁体中文。在「母语 / 译文」中选择中文后，查「岩石」会直接显示「岩石；岩」。查词时不再把孤立的英文 `rock` 交给机器翻译，英文原义仍可展开核对。
+
+- **本地释义**按日语词形、读音、词性和词典义项匹配。简体和繁体词库各有 216,872 个词条、250,839 条义项，来自 [Tomoshi (Y1Z)](https://github.com/tomoshi-app/tomoshi-dict-data) 基于 JMdict 制作的中文数据。词库制作使用了语言模型，释义可能有误。缺少对应中文首义时，语伴直接请求日语原词的中文翻译。未对齐的英文释义单独标注。
+- **本句搭配**会检查当前词前面的日语和活用后的辞书形。例如「電話をかけた」中的「かけた」会提示「打电话」。点「查搭配」可查看整个表达并单独收藏。译文中与某个义项一致的用词只作参考，专名、俚语和多义词仍可能误判。
+- **连续查词**时，已缓存的完整词卡可立即切换。语伴只为当前句和下一句各预查最多 3 个词。已有简短释义时悬停约 100 毫秒展开，其余新词约 200 毫秒。日译中预查在本地完成，词卡优先复用同一句已载入的字幕译文。
+- 在字幕中悬停查词，点击可立即查询。刚查过的词会按语言、原句和词形缓存。卡片可对照原句和多个词典义项，也可在卡片底部查询整段表达或校正查询文字。
+- **英语**支持查看原形、音标、美式或英式发音、词性与词典例句。可翻译例句，或打开 Cambridge 和 Wiktionary 核对。
+- **日语分词与活用**在本机处理。可以查看「食べませんでした」对应的辞书形「食べる」，在词组与组成部分之间切换，或在一行内划选词组后点击「查询所选内容」。卡片提供 Jisho 和 Weblio 入口。
+- **假名**可设为全部显示、仅未掌握、悬停时显示或关闭。语伴结合邻近词和活用判断读音，例如「すり減った後に」的「後」读作「あと」。有明确词典依据时，还会校验动词、形容词的原形与活用读音，例如「預けました」读作「あずけました」。专名、同形异读词及自动字幕仍需结合原声核对。
+- **日语重音图**根据词典数据展示东京式辞书形重音。`[0]` 表示接助词也不降调，`[1]` 表示第一拍后降调。可听真人录音，没有录音时使用合成朗读。点击「回听视频原句」可对照实际语调。
+
+### YouTube 日语原声校对
+
+日语字幕行可用「校正原文」和「整句重译」。即使全局关闭译文，手动重译也会单独显示这一句。校正只保留在当前页面，可查看并恢复原字幕。
+
+要用音轨核对，请播放日语音轨，点击字幕栏顶部的「开启原声校对」。播放过目标句后，点该行的「原声校对本句」。音频不足时可点「重播本句并校对」。单句最长 18 秒。
+
+面板可回听本句，对照字幕、日文听写和识别出的假名。确认听写后可选择「采用听写并重译」。读音能唯一匹配词典候选时，语伴才提供注音替换。听写与原文一致且假名识别置信度高时会自动更新该句注音，可点「恢复词典注音」撤销。
+
+### 收藏与备份
+
+- 右键单词或在词卡里点击**加入生词本**，再次点击卡片里的收藏按钮可移除。点「收藏此义项」可指定释义，更新已有词条时保留复习进度。
+- 在字幕行点击**保存句子**，在「打开生词本 / 闪卡」→「收藏的句子」中查看原文、已加载的译文、视频标题和时间戳。
+- 用生词本中的**间隔重复闪卡**复习。日语按辞书形和读音关联活用，可以搜索假名、词形和例句，练习看汉字回忆读音或看活用回忆辞书形。
+- **换电脑**前，在「生词本」展开「完整备份与恢复」，下载 JSON 保存生词、收藏的句子、例句、掌握记录和复习进度。在另一台电脑导入时先预览数量，默认合并并保留已有同词的复习进度。替换全部需要再次确认。CSV / Anki 适合导入其他学习工具。
+
+### 权限和数据
+
+- `storage` 用于保存设置和学习记录。设置使用 Chrome 同步存储，生词和句子保存在本机。
+- `contextMenus`、`activeTab` 和 `scripting` 用于在普通网页右键选择「用语伴查阅」或「用语伴阅读」。
+- `offscreen` 用于本机处理日语原声和跟读录音。YouTube 原声校对默认关闭，开启后在内存保留最近约 30 秒的播放器音频。首次校对需从 Hugging Face 下载约 440 MB 模型并缓存在本机。
+- 语伴从视频平台读取字幕。在线翻译、英语词典和在线朗读会向相应服务发送要处理的文字或查询词。日语分词和 JMdict 查询使用本地数据。详见[第三方数据与许可证](THIRD_PARTY_NOTICES.md)。
 
 ## English
 
-**Shadowing on YouTube and Prime Video.** Open Shadowing in the sidebar or on an English or Japanese caption. Choose a short segment, listen to the original, then shadow in sync or repeat after playback pauses. You can change speed, rounds, caption hints and Japanese reading aids. Optional recordings stay on-device and can be replayed against the source, downloaded or deleted.
+### Install and update
 
+Use Chrome 116 or later. You can install from a ZIP without Git or a GitHub account.
 
-On Japanese YouTube captions, enable audio review in the transcript and select a sentence to compare its subtitle, local transcription and spoken kana. The first review downloads approximately 440 MB of model data. Clips are processed on-device. Changes apply to the current viewing session and can be undone.
+1. Open the [LinguaMate repository](https://github.com/Miso-Soup98/LinguaMate) and select **Code → Download ZIP**.
+2. Extract `LinguaMate-main.zip` with **Extract All** on Windows or double-click it on macOS. Locate the folder that directly contains `manifest.json`.
+3. Open `chrome://extensions`, turn on **Developer mode** and click **Load unpacked**. Select the folder from step 2.
+4. Pin LinguaMate from the extensions menu. Open it, set your learning and native languages, then open or reload the video page.
 
-### What it does
+**To update**, copy the new files over the contents of the folder Chrome originally loaded. Reload LinguaMate on `chrome://extensions`, check its version and refresh the video page. Extracting a new folder elsewhere leaves the old version in place. Before changing computers, [back up your study records](#save-and-review).
 
-- Bilingual subtitles on YouTube and Amazon Prime Video: the language you are learning, plus your native language
-- Prefers captions that come with the video, and falls back to YouTube's translated track
-- Hover a word for a dictionary card with IPA, American and British audio, part of speech, definitions, and examples
-- Right-click a word to save it
-- Dictionary cards show saved status: click to add a word, click again to remove it, with confirmation after each action
-- Settings, lookups, saves, deletions, and reviews report success or failure; Prime Video settings update immediately
-- Listening mode hides subtitles until you hover
-- Auto-pause after each line, plus A / S / D for previous, replay, and next (hold to peek)
-- The transcript sidebar scrolls with the page, so recommended videos stay clickable
-- In windowed and fullscreen Prime Video playback, the transcript gets its own right column. The picture keeps its aspect ratio on the left. Collapse the panel to restore the full width.
-- Prime Video's transcript follows the current subtitle. Scroll up to pause following and click the follow button to resume.
-- During Prime Video ads, programme subtitles and transcript following pause; the content timeline, subtitle seeks and vocabulary timestamps resume together afterward (1.9.1)
-- Fixes Prime Video startup when the rendered video is excluded from the accessibility tree or subtitles arrive before the interface mounts (1.9.2)
-- Recognizes the current Prime Video ad countdown and preserves observed ad timing when subtitles or cached manifests are reloaded (1.9.3)
-- Prime Video dictionary cards wait for a brief hover, so passing over words does not flash cards
-- Reloads captions when you turn the player's captions on or off
-- Japanese uses bundled offline morphology, dictionary forms, kana readings and optional furigana on both video platforms and in the page reader; explicit range lookup keeps a whole phrase together
-- Japanese furigana uses local context for a common homograph: a past verb followed by 「後に／後で」 reads 「あと」. The override is limited to that grammatical pattern and leaves forms such as 「後ろ」 unchanged (1.11.2)
-- Japanese vocabulary groups inflections by lemma and reading, preserves source examples, and supports meaning, reading and inflection-to-lemma review modes
-- Japanese definitions use 218,930 bundled JMdict entries, with full-dictionary supplements loaded in bounded shards. Exact written noun compounds, particles and auxiliary expressions receive additional support. Machine translations and ambiguous inflections are labelled separately. See [data sources and update procedure](THIRD_PARTY_NOTICES.md)
-- YouTube captions retain their original timing instead of merging into long paragraphs. Timed native/translated tracks load first; missing rows fall back to direct translation. Manually requested translations reveal progress and results even when automatic translation display is off, with explicit on/off controls (1.10.1)
-- Automatic Japanese captions are labelled, and each row can be corrected, retranslated or restored within the current page session (1.10.0)
-- Vocabulary notebook, spaced-repetition flashcards, and CSV / Anki export
-- Complete JSON backup and restore preserve vocabulary, known words, and review progress, with merge or confirmed replacement
-- On any page, right-click to look up a selection or read it in LinguaMate
+### Subtitles and playback
 
-### Loading and word selection (1.11.1)
+| Action | YouTube | Prime Video |
+| --- | --- | --- |
+| Get started | Play a captioned video. If the track is empty, try toggling CC | Turn on Prime's subtitles in your learning language |
+| Read translations | LinguaMate prefers a native-language track, then YouTube's translated track. It translates missing lines individually | LinguaMate translates the selected subtitles one line at a time, prioritising those near playback |
+| Find the current line | Click **回到当前字幕** in the transcript | Scroll up to pause following, then click **继续跟随** to resume |
+| Make room for the transcript | Fullscreen reserves a right column and preserves your place when you exit | Windowed and fullscreen playback both fit the picture to the left at its original aspect ratio. Click **收起** to restore full width and **语伴** to reopen the panel |
 
-- Both platforms coalesce repeated caption requests and preserve usable subtitles while refreshing. Translation arrivals update affected lines without rebuilding the source words. YouTube uses indexed timing alignment for long tracks; Prime prioritizes translation near playback and adjusts after seeks.
-- Hover intent is consistent: about 220 ms for the first word and 120 ms between words, with immediate lookup on click. Adjacent words remain reachable, ruby movement does not restart the timer, and the selected word is highlighted.
-- Cards keep the edge beside the word fixed as definitions arrive. Recent lookups, sentence translations and glosses are reused, with context/language separation, bounded caches and retries after failures.
+Click a timestamp to play from that line. Press **A / S / D** for the previous line, replay or the next line. Hold to pause and preview, then release to play. Enable auto-pause to stop at the end of each line. In listening mode, hover over the on-screen subtitles to reveal them.
 
-### Scope
+**Continuous playback and replay in 1.16.0–1.17.5**
 
-- It works on YouTube, Amazon Prime Video, and ordinary web pages. On Prime Video, turn on the subtitle language you are learning and LinguaMate picks it up. Netflix captions are protected by copyright and DRM, so this extension does not intercept or copy them.
+- **Prime Video autoplay** clears the previous transcript and translations when LinguaMate detects an episode change. It filters out late responses, previews, duplicate subtitle layers and unrelated languages.
+- **Rewinding on Prime Video** reuses lines and translations by timestamp and inserts missed lines in order. Selecting a word from an earlier line saves that line's time. During detected ads, programme captions and following pause until playback resumes.
+- **Long transcripts** on Prime Video make words interactive near the visible part of the list to limit memory use. Both platforms share repeated requests and update translated lines individually.
+- **YouTube navigation** discards late captions from the previous video and retains usable captions if a same-video refresh fails. If a regular video starts over on a same-tab reload, LinguaMate tries to restore your position. Live streams and links with an explicit starting time are excluded.
 
-### Install
+### Save a Prime Video transcript
 
-You do not need Git, and you do not need a GitHub account. Download the project as a zip file in the browser.
+Open the **字幕** tab and click the save button above the list **before changing episodes or refreshing**. The button tells you what is available.
 
-1. Open this page in Chrome: <https://github.com/Miso-Soup98/LinguaMate>
-2. Click the green **Code** button.
-3. Click **Download ZIP** at the bottom of the menu. Chrome saves a file named `LinguaMate-main.zip`, usually in your Downloads folder.
-4. Unzip it.
-   - Windows: right-click the zip file, choose Extract All, and remember the folder it creates.
-   - Mac: double-click the zip file. Finder creates a folder next to it.
-5. Open that folder and check that `manifest.json` is directly inside it. Do not select the zip file itself, and do not select an extra outer folder that only contains another folder.
-6. Click the address bar, type `chrome://extensions`, and press Enter.
-7. Turn on **Developer mode** in the top-right corner of that page.
-8. Click **Load unpacked** in the top-left.
-9. Select the folder from step 5, the one that contains `manifest.json`, then confirm.
-10. LinguaMate appears in the extensions list. Click the puzzle-piece icon on the Chrome toolbar and pin LinguaMate so it is easy to open.
-
-Open a YouTube video that has captions. Click the LinguaMate icon, set Learning language to the video's language, and set Native language to yours.
-
-To update, unzip the new version and copy its files over the files in the folder originally loaded into Chrome. On `chrome://extensions`, reload LinguaMate, then reload the video tab. Extracting into a different folder does not update Chrome's existing extension path; if you move the extension, select the new folder when loading it. The version is shown on the extension management page.
-
-To back up vocabulary, open the vocabulary notebook and expand the backup and restore section. Export a JSON backup, or select one to preview its record counts before restoring. Merge is the default and preserves the review progress of existing words. Replacement requires confirmation. Use JSON for full migration; CSV and Anki exports are for exchanging learning content.
-
-### Shortcuts
-
-| Key | Action |
+| Button | What the file includes |
 | --- | --- |
-| A | Previous line. Hold to pause and peek |
-| S | Replay the current line. Hold to pause and peek |
-| D | Next line. Hold to pause and peek |
-| Hover a word | Open the dictionary card |
-| Right-click a word | Save it to the notebook |
+| 保存整集字幕 | A detected episode subtitle track, which can include lines you have yet to play |
+| 保存已读取字幕 | Only lines loaded in this session. Skipped or unloaded sections may be missing |
 
-### Permissions
+Read the downloaded HTML file offline in a browser. It contains the title, a source link, timestamps and the original lines in chronological order. Japanese files add furigana above kanji even when on-screen readings are off. Kanji with missing readings stay in the text. To keep an individual line with its translation, use **保存句子** instead.
 
-- `storage` saves settings and vocabulary
-- `contextMenus`, `activeTab`, and `scripting` power the page reader
-- YouTube, translation, and dictionary hosts are used to load captions, meanings, and audio
+### English and Japanese shadowing
 
-## Local checks / 本地检查
+1. Play English or Japanese audio with matching subtitles on either platform. Open **跟读** in the sidebar to choose a line at the playhead or click **跟读** on a subtitle row.
+2. Select one to three lines, up to 18 seconds in total. Listen to the original first, then choose speed, rounds, caption hints and optional Japanese readings.
+3. Use **同步跟读** to speak along with the original. With **听后复述**, playback pauses after the clip so you can repeat it. Click **说完了** to end the round early.
+4. For optional recording, check **录制我的声音** and grant microphone access when prompted. Replay each attempt, compare it with the original, download it or delete it. Recordings stay on the current page. Download any you want to keep before refreshing or changing videos.
 
-Run the regression tests with Node.js:
+Click **字幕** to stop and return to the transcript, or press **Esc** to stop practice. If an ad interrupts a round, you can retry it when the programme resumes.
+
+### Word cards and Japanese study
+
+**Japanese cards in 1.18.0** support Simplified and Traditional Chinese. For example, 「岩石」 displays 「岩石；岩」. The card no longer sends the isolated English word `rock` for machine translation. You can still expand the English gloss to check the original.
+
+- **Local Chinese meanings** match the Japanese dictionary form, reading, part of speech and sense. LinguaMate includes 216,872 entries and 250,839 senses per locale from [Tomoshi (Y1Z)](https://github.com/tomoshi-app/tomoshi-dict-data), derived from JMdict. The translations were created with language-model assistance and can contain errors. When the first sense lacks a Chinese match, LinguaMate requests a direct translation of the original Japanese. Unmatched English definitions stay labelled separately.
+- **Expressions in context** combine adjacent Japanese words with the dictionary form. For example, 「かけた」 in 「電話をかけた」 shows 「打电话」. Use **查搭配** to look up and save the whole expression. Wording shared with a translated subtitle is only a hint. Names, slang and ambiguous words may still be misinterpreted.
+- **Faster switching** shows cached cards immediately. Previews cover at most three words each from the current line and the next one. Hover for about 100 ms with a preview or 200 ms for a new word. Japanese-to-Chinese previews run locally. Cards reuse the matching subtitle translation when available.
+- Hover to look up a word or click for immediate lookup. Recent lookups are cached by language, sentence and word form. Compare dictionary senses with the original line, or edit the query to look up a longer phrase.
+- **English cards** include available base forms, IPA, American or British pronunciation, parts of speech and examples. Translate an example or check Cambridge and Wiktionary.
+- **Japanese analysis** runs locally. Inspect the dictionary form of an inflection such as 「食べませんでした」 → 「食べる」, switch between a group and its parts, or select a phrase within one line. Cards link to Jisho and Weblio.
+- **Furigana** can appear on all words, unmastered words only, on hover or never. Nearby words help resolve readings such as 「後」 → 「あと」 in 「すり減った後に」. Dictionary checks also cover written verbs and adjectives and their inflected forms. Names, ambiguous readings and automatic captions can still need checking against the audio.
+- **Tokyo pitch diagrams** show the dictionary form when data is available. `[0]` indicates no drop through the following particle and `[1]` a drop after the first mora. Listen to a native recording where available, use speech synthesis otherwise, or click **回听视频原句** to hear the word in the original line.
+
+### Check Japanese subtitles against YouTube audio
+
+Correct Japanese text or request a fresh translation on an individual subtitle row. A manual translation appears even when translations are off globally. You can restore the original text. Edits last for the current page session.
+
+With Japanese audio playing, click **开启原声校对** at the top of the transcript. Once the line has played, click **原声校对本句**. If the clip is incomplete, use **重播本句并校对** to replay and capture it. Clips can be up to 18 seconds long.
+
+Listen back and compare the subtitle with the local transcription and recognised kana. You can adopt the transcript and retranslate it. Reading changes require a unique dictionary match. When the transcript agrees with the subtitle and kana confidence is high, readings update automatically. Click **恢复词典注音** to undo the change.
+
+### Save and review
+
+- **Save words** by right-clicking or using the card's save button. Click the button again to remove the word. **收藏此义项** saves a specific sense and preserves existing review progress.
+- **Save a line** with **保存句子**. Open the notebook and select **收藏的句子** to see the text, available translation, video title and timestamp.
+- **Review** with spaced-repetition flashcards. Japanese entries group inflections by dictionary form and reading. Search by kana, inflection or example, and practise recalling readings and base forms.
+- **Move study records** between computers using the notebook's JSON backup. It includes words, saved lines, examples, mastery records and review progress. Preview counts before importing. Merging preserves your progress for existing words. Replacing everything requires confirmation. Use CSV or Anki to import vocabulary into other study tools.
+
+### Permissions and data
+
+- `storage` uses Chrome's sync storage for preferences and local storage for vocabulary and saved lines.
+- `contextMenus`, `activeTab` and `scripting` support looking up a selection or reading an ordinary web page from the context menu.
+- `offscreen` supports local audio review and practice recordings. YouTube audio review is off by default. When enabled, it buffers about 30 seconds of player audio in memory. The first review downloads and caches about 440 MB of model data from Hugging Face.
+- LinguaMate reads captions from the video platforms. Online translation, English dictionary and speech services receive the text or terms needed for the requested feature. Japanese tokenisation and JMdict lookups run locally. See [data sources and licences](THIRD_PARTY_NOTICES.md).
+
+## Local checks
+
+使用 Node.js 运行回归测试。Run the regression suite with Node.js.
 
 ```sh
-node --test
+node --test tests/*.test.cjs
 ```
 
-Browser integration tests use an installed Chrome in an isolated temporary profile. Set `CHROME_PATH` if Chrome is installed elsewhere; tests that require Chrome are skipped when it is unavailable.
+Browser integration tests use an installed Chrome in an isolated temporary profile. Set `CHROME_PATH` if Chrome is installed elsewhere. Tests that require Chrome are skipped when it is unavailable.

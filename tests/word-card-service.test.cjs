@@ -91,9 +91,24 @@ test('definition batches reject oversized or malformed requests before network a
   assert.equal(requests.length,0);
 });
 
+test('Japanese previews use a bounded offline lookup with the matching base readings', async()=>{
+  const {context,requests}=harness(()=>null);
+  context.lmJapaneseService={previewChinese:(lines,readings,to)=>[lines[0],readings[0],to]};
+  const message={type:'LM_WORD_PREVIEW',from:'ja-JP',to:'zh-TW',lines:['岩石'],readings:['がんせき']};
+  assert.deepEqual((await context.handleMessage(message)).glosses,['岩石','がんせき','zh-TW']);
+  for (const readings of ['がんせき',[],[{}],['あ'.repeat(501)]]) {
+    await assert.rejects(context.handleMessage({...message,readings}),/invalid_/);
+  }
+  assert.equal(requests.length,0);
+});
+
 test('context candidates use dictionary evidence, preserve distinct senses, and do not claim certain disambiguation',()=>{
   const context=vm.createContext({});vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../src/shared/word-card.js'),'utf8'),context);
   const card=context.lmWordCard;
+  assert.equal(card.chineseMatch([{gloss:'问；打听'},{gloss:'听见'}],'问了他。'),null);
+  assert.equal(card.chineseMatch([{gloss:'打听；询问'},{gloss:'询问'}],'询问他。'),null);
+  assert.equal(card.chineseMatch([{gloss:'查询'},{gloss:'询问'}],'查询后再询问。'),null);
+  assert.equal(card.chineseMatch([{gloss:'查询'},{gloss:'听到；听说'}],'听说他来了。').index,1);
   const senses=[{definition:'A financial institution.'},{definition:'The land at the side of a river.'}];
   assert.equal(card.contextMatches(senses,'We sat by the river bank.','bank')[0].index,1);
   assert.equal(card.contextMatches(senses,'This is a bank.','bank').length,0);

@@ -54,7 +54,15 @@ test("real Chrome worker imports the shipping backend and reads bundled dictiona
       const satellite=await send({type:'LM_LOOKUP',word:'気象衛星',from:'ja',to:'en',context:'気象衛星から見ていきます。'});
       check(satellite.ok&&satellite.result.dictionaryMatched&&/satellite/.test(satellite.result.translation),'extended dictionary loads on demand in Chrome worker');
       check(satellite.result.japanese.baseReading==='きしょうえいせい','compound reading in real browser');
-      worker.terminate();document.title='RESULT:'+btoa(JSON.stringify({ok:true,checks:8}));
+      const preview=await send({type:'LM_WORD_PREVIEW',lines:['岩石','銀行'],readings:['がんせき','ぎんこう'],from:'ja',to:'zh-CN'});
+      check(preview.ok&&preview.glosses.join('/')==='岩石；岩/银行','local preview pipeline');
+      const stone=await send({type:'LM_LOOKUP',word:'岩石',from:'ja',to:'zh-CN',staged:true,context:'岩石になっているヤツらは無機質'});
+      check(stone.ok&&stone.result.translation==='岩石；岩'&&stone.result.entries[0].items[0].definition==='rock','Japanese to Chinese senses');
+      const call=await send({type:'LM_LOOKUP',word:'かけた',from:'ja',to:'zh-CN',staged:true,context:'電話をかけた。'});
+      check(call.ok&&call.result.expression==='電話をかける'&&call.result.translation.includes('打电话'),'Japanese expression matching');
+      const rare=await send({type:'LM_LOOKUP',word:'気象衛星',from:'ja',to:'zh-TW',staged:true,context:'気象衛星から見ていきます。'});
+      check(rare.ok&&rare.result.translation.includes('氣象衛星'),'Traditional Chinese shard');
+      worker.terminate();document.title='RESULT:'+btoa(JSON.stringify({ok:true,checks:12}));
     }catch(error){document.title='RESULT:'+btoa(JSON.stringify({error:error.stack}));}finally{fetch('/finish');}})();
   </script>`;
   let waiting;

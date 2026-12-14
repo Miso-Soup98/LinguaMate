@@ -33,13 +33,13 @@ test('shared English/Japanese cards expose context, late meanings, retry, select
         return handleMessage({type,...message});
       };
       const container=document.querySelector('#card');
-      let generation=0,binding,card;
-      function mount(data,context,from='en'){
+      let generation=0,binding,card,repositions=0;
+      function mount(data,context,from='en',contextTranslation='',to='zh-CN'){
         const token=++generation;
-        container.innerHTML='<div class="lm-dict-word">'+lmWordCard.highlight(data.word,'')+'</div><div class="lm-dict-trans"></div>'+lmWordCard.html(data,context,from)+'<button class="lm-dict-save">加入生词本</button>';
-        binding=lmBindVocabButton(container.querySelector('.lm-dict-save'),{word:data.word,lang:from,send,createItem:()=>({translation:data.translation||'',context,nativeLang:'zh-CN'})});
+        container.innerHTML='<div class="lm-dict-word">'+lmWordCard.highlight(data.word,'')+'</div><div class="lm-dict-trans">'+lmWordCard.highlight(data.translation||'','')+'</div>'+lmWordCard.html(data,context,from)+'<button class="lm-dict-save">加入生词本</button>';
+        binding=lmBindVocabButton(container.querySelector('.lm-dict-save'),{word:data.word,lang:from,send,createItem:async()=>({translation:data.translation||await data.wordTranslation||'',context,nativeLang:'zh-CN'})});
         const captured=binding;
-        card=lmWordCard.bind(container,{data,context,from,to:'zh-CN',send,isCurrent:()=>token===generation,onSaveMeaning:meaning=>captured.saveMeaning(meaning),onQuery:query=>{window.lastQuery=query;}});
+        card=lmWordCard.bind(container,{data,context,contextTranslation,from,to,send,isCurrent:()=>token===generation,onResize:()=>{repositions++},onSaveMeaning:meaning=>captured.saveMeaning(meaning),onQuery:query=>{window.lastQuery=query;}});
       }
     `;
     const checks=`
@@ -82,13 +82,54 @@ test('shared English/Japanese cards expose context, late meanings, retry, select
       const resolve=resumeOld;hold=false;mount({word:'new',entries:[]},'A new sentence.');await settle();
       const before=container.textContent;resolve({ok:true,result:{text:'STALE_TRANSLATION'}});await settle();
       check(container.textContent===before&&!container.textContent.includes('STALE_TRANSLATION'),'late responses cannot rewrite the next word card');
-      mount({word:'飲む',entries:[{pos:'verb',reading:'のむ',items:[{definition:'to drink; to swallow; to take (medicine)',gloss:'喝；吞咽；服用（药物）'}]}],dictionaryHeadword:'飲む',dictionarySource:'JMdict / EDRDG'},'薬を飲む。','ja');
+      mount({word:'rock',entries:[{items:[{definition:'rock',gloss:'摇滚'}]}]},'','en');
+      await settle();
+      const startGerman=requests.length;
+      mount({word:'飲む',entries:[{items:[{definition:'take medicine',gloss:'Medizin nehmen'}]}]},'薬を飲みましょう。','ja','Nehmen wir die Medizin.','de');
+      await settle();
+      check(container.querySelector('.lm-card-context-senses').textContent.includes('Medizin nehmen')&&
+        !requests.slice(startGerman).some(r=>r.type==='LM_TRANSLATE'&&r.to==='de'),'a German caption is reused while keeping context hints for German learners');
+      const startJa=requests.length,initialPositions=repositions;
+      mount({word:'岩石',translation:'岩石；岩',entries:[{pos:'noun',reading:'がんせき',items:[{definition:'rock',gloss:'岩石；岩'}]}]},'岩石になっているヤツらは無機質','ja','那些变成岩石的都是无机物。');
+      await settle();await binding.ready;
+      check(container.querySelector('.lm-dict-trans').textContent==='岩石；岩'&&!container.textContent.includes('摇滚'),'an English cache hit cannot replace a Japanese dictionary sense');
+      check(container.querySelector('.lm-card-original').textContent.includes('rock')&&!container.querySelector('.lm-card-original').open,'the original is available on demand');
+      check(container.querySelector('.lm-context-translation').textContent.includes('变成岩石')&&container.querySelector('.lm-context-source').textContent.includes('字幕'),'the aligned subtitle is used directly');
+      check(!requests.slice(startJa).some(r=>/TRANSLATE/.test(r.type)),'cached captions and local dictionary entries require no translation request');
+      check(repositions===initialPositions,'local sections leave positioning to the player once after mounting');
+      container.querySelector('.lm-dict-save').click();await settle();await binding.pending;
+      check(dataStore.local.vocab.find(row=>row.word==='岩石').translation==='岩石；岩','default save uses the local Chinese meaning');
+      mount({word:'飲む',expression:'薬を飲む',translation:'服药；吃药',entries:[{pos:'verb',reading:'のむ',items:[{definition:'to drink; to swallow; to take (medicine)',gloss:'喝；吞咽；服用'}]}],dictionaryHeadword:'飲む',dictionarySource:'JMdict / EDRDG'},'薬を飲む。','ja');
       await settle();await binding.ready;
       check(container.querySelector('.lm-context-translation').textContent==='吃药。','Japanese context is translated independently of the isolated word');
+      check(container.querySelector('.lm-dict-trans').textContent==='服药；吃药'&&container.querySelector('.lm-gloss').textContent.includes('吞咽'),'Japanese expression meaning survives the first dictionary sense');
+      container.querySelector('.lm-card-expression').click();
+      check(lastQuery==='薬を飲む','the matched expression can be looked up separately');
+      mount({word:'聞く',entries:[{items:[{definition:'to listen',gloss:'听见'},{definition:'to ask',gloss:'打听；询问'}]}]},'先生に聞く。','ja','向老师询问。');
+      await settle();await binding.ready;
       const candidate=container.querySelector('.lm-card-context-senses');
-      check(candidate.textContent.includes('to take (medicine)')&&!candidate.textContent.includes('to drink'),'context reference extracts the matching gloss clause while retaining the full original dictionary entry below');
+      check(candidate.textContent.includes('询问')&&!candidate.textContent.includes('听见'),'only a unique Chinese match is suggested');
       candidate.querySelector('button').click();await settle();await binding.pending;
-      check(dataStore.local.vocab.find(row=>row.word==='飲む').translation==='译义：to take (medicine)','contextual clause can be saved as the learning meaning');
+      check(dataStore.local.vocab.find(row=>row.word==='聞く').translation==='询问','the matched Chinese meaning can be saved');
+      mount({word:'岩石',translation:'石头',entries:[{items:[{definition:'rock',gloss:''}]}]},'','ja');
+      await settle();
+      check(container.querySelector('.lm-dict-trans').textContent==='石头'&&!container.textContent.includes('摇滚'),'missing localized senses keep the direct Japanese translation');
+      const jaRequests=requests.slice(startJa).filter(r=>/TRANSLATE/.test(r.type));
+      check(jaRequests.length===1&&jaRequests[0].text==='薬を飲む。'&&jaRequests[0].from==='ja'&&jaRequests[0].to==='zh-CN','Japanese cards never request an intermediate English sentence or gloss');
+      failContext=true;
+      mount({word:'交換用',directWord:'交換用',entries:[]},'交換用タイヤ','ja','替换轮胎');
+      await settle();await binding.ready;
+      check(!container.querySelector('.lm-card-gloss-retry').hidden&&container.querySelector('.lm-context-translation').textContent==='替换轮胎','an unavailable direct word translation does not hide the sentence');
+      failContext=false;hold=true;
+      container.querySelector('.lm-card-gloss-retry').click();await settle();
+      const directReply=resumeOld,oldBinding=binding;
+      container.querySelector('.lm-dict-save').click();await settle();
+      check(!dataStore.local.vocab.some(row=>row.word==='交換用'),'save waits for the pending Japanese translation');
+      hold=false;
+      mount({word:'手紙',translation:'信件',entries:[]},'','ja');
+      directReply({ok:true,result:{text:'替换用'}});await settle();await oldBinding.pending;
+      check(dataStore.local.vocab.find(row=>row.word==='交換用').translation==='替换用','a fast save still stores the selected word and its completed translation');
+      check(container.querySelector('.lm-dict-trans').textContent==='信件','a late direct translation cannot repaint another card');
       check(container.scrollWidth<=container.clientWidth,'long definitions and usage labels do not overflow the card horizontally');
       check(requests.filter(r=>r.type==='LM_GLOSS_TRANSLATE').every(r=>r.lines.length<=6),'gloss batches remain bounded');
       window.checks=checks;

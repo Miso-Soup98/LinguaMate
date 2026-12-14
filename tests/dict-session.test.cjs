@@ -101,3 +101,100 @@ test("preload batches only nearby short meanings and discards stale work on a se
   assert.equal(session.preview({ ...query, word: 'newa' }), '新词');
   assert.ok(calls.every(c => c.type === 'LM_WORD_PREVIEW'));
 });
+
+function previewHarness() {
+  const calls = [], timers = new Map();
+  let clock = 0, id = 0;
+  const scope = vm.createContext({
+    Date: { now: () => clock },
+    setTimeout(fn) { timers.set(++id, fn); return id; },
+    clearTimeout(index) { timers.delete(index); }
+  });
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../src/shared/dict-session.js'), 'utf8'), scope);
+  const session = scope.lmCreateDictSession(async (type, payload) => {
+    if (type === 'LM_LOOKUP') return response();
+    calls.push(payload);
+    return { ok: true, glosses: payload.lines.map((form, i) => form === '未收录' ? '' : payload.readings[i]) };
+  });
+  return {
+    session, calls,
+    advance(ms) { clock += ms; },
+    async fire() {
+      const work = [...timers.values()];
+      timers.clear();
+      work.forEach(fn => fn());
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+}
+
+const jaQuery = (word, baseReading, lemma = word) => ({
+  from: 'ja', to: 'zh-CN', word, japanese: { lemma, baseReading }, context: '原句'
+});
+const jaLine = (...queries) => ({
+  dataset: { japaneseState: 'ready' },
+  querySelectorAll: () => queries.map(q => ({ dataset: { word: q.word }, query: q }))
+});
+
+test('previews share matching forms across subtitles, separate readings and never act as cached full cards', async () => {
+  const h = previewHarness(), { session } = h;
+  const eat = jaQuery('食べた','たべる','食べる'), polite = jaQuery('食べます','たべる','食べる');
+  const a = jaQuery('人気','にんき'), b = jaQuery('人気','ひとけ'), absent = jaQuery('未收录','');
+  const lines = () => [jaLine(eat, polite, a, absent), jaLine(a, b, eat)];
+  session.preload('first', lines, el => el.query, () => true);
+  await h.fire();
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(Array.from(h.calls[0].lines), ['食べる','人気','未收录','人気']);
+  assert.deepEqual(Array.from(h.calls[0].readings), ['たべる','にんき','','ひとけ']);
+  assert.equal(session.preview({ ...polite, context:'另一句' }), 'たべる');
+  assert.equal(session.preview(a), 'にんき');
+  assert.equal(session.preview(b), 'ひとけ');
+  assert.equal(session.preview({ ...a, isPhrase:true }), '');
+  assert.equal(session.preview({ ...a, to:'de' }), '');
+  assert.equal(session.hoverDelay(absent), 200);
+  assert.equal(session.hoverDelay(a), 100);
+  await session.lookup(a);
+  assert.equal(session.hoverDelay(a), 0);
+  assert.equal(session.hoverDelay({ ...a, context:'另一句' }), 100);
+  session.preload('second', lines, el => el.query, () => true);
+  await h.fire();
+  assert.equal(h.calls.length, 1, 'repeated forms and unlisted entries do not immediately cause another batch');
+  h.advance(30001);
+  session.preload('third', lines, el => el.query, () => true);
+  await h.fire();
+  assert.deepEqual(Array.from(h.calls[1].lines), ['未收录']);
+  h.advance(300001);
+  assert.equal(session.hoverDelay(a), 200);
+});
+
+test('preview waits for Japanese analysis once and drops a pending retry on seek', async () => {
+  const h = previewHarness(), { session } = h;
+  const line = jaLine(jaQuery('岩石','がんせき'));
+  line.dataset.japaneseState = 'pending';
+  session.preload('first', () => [line], el => el.query, () => true);
+  await h.fire();
+  assert.equal(h.calls.length, 0);
+  line.dataset.japaneseState = 'ready';
+  await h.fire();
+  assert.deepEqual(Array.from(h.calls[0].readings), ['がんせき']);
+  const slow = jaLine(jaQuery('別','べつ'));
+  slow.dataset.japaneseState = 'pending';
+  session.preload('later', () => [slow], el => el.query, () => true);
+  await h.fire();
+  slow.dataset.japaneseState = 'ready';
+  session.preload('seek', () => [line], el => el.query, () => true);
+  await h.fire();
+  assert.equal(h.calls.length, 1);
+});
+
+test('a late next-line analysis cannot pull more than three previews from the current line', async () => {
+  const h = previewHarness(), { session } = h;
+  const line = jaLine(...['一', '二', '三', '四'].map(word => jaQuery(word, '')));
+  const next = jaLine(jaQuery('岩石','がんせき'));
+  next.dataset.japaneseState = 'pending';
+  session.preload('first', () => [line, next], el => el.query, () => true);
+  await h.fire();
+  next.dataset.japaneseState = 'ready';
+  await h.fire();
+  assert.deepEqual(h.calls.flatMap(call => Array.from(call.lines)), ['一', '二', '三', '岩石']);
+});

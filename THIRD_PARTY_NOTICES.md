@@ -41,6 +41,19 @@ node --test tests/*.test.cjs
 
 Review the generated `SOURCE.json` and dictionary tests, then update the script's pinned release and SHA-256. Publish the refreshed data, these notices and the licence files together. Existing installed extensions receive new data with extension updates; analysis never downloads executable code or sends captions to the dictionary supplier.
 
+## Chinese meanings for Japanese entries
+
+LinguaMate 1.18.0 includes a modified extract of [Tomoshi dictionary open data, v2026-11-16](https://github.com/tomoshi-app/tomoshi-dict-data/releases/tag/v2026-11-16). JMdict © Electronic Dictionary Research and Development Group (EDRDG). JMdict-derived Chinese gloss translations and usage notes © Y1Z (Tomoshi), produced with language-model assistance and model review. See the upstream [licensing table](https://github.com/tomoshi-app/tomoshi-dict-data/blob/main/LICENSE.md) and [attribution notices](https://github.com/tomoshi-app/tomoshi-dict-data/blob/main/NOTICE.md). The extracted data and LinguaMate's modified Chinese dictionary files are distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) ([local licence](src/vendor/jmdict/CC-BY-SA-4.0.txt)).
+
+The [build script](tools/vendor_japanese_chinese.py) checks the source archive digest, matches original JMdict entry IDs and complete English gloss lists against the bundled snapshot, and extracts only corresponding Chinese glosses and notes from `zh_defs` and `zh_defs_zhtw`. It excludes example sentences. LinguaMate indexes written expressions and compresses data by locale and entry ID. [Source details, counts and checksums](src/vendor/jmdict/zh/SOURCE.json) accompany the files. The source data can contain errors.
+
+After changing the JMdict snapshot, rebuild the Chinese data in the same checkout so the sense numbers still match. The build needs Python 3.10+ and the `zstandard` package. Runtime lookup requires neither Python nor access to the source repository.
+
+```sh
+python -m pip install zstandard
+python -B tools/vendor_japanese_chinese.py
+```
+
 ## Local Japanese speech recognition
 
 The YouTube audio worker bundles the browser distributions of [Transformers.js 3.8.1](https://www.npmjs.com/package/@huggingface/transformers/v/3.8.1) and [ONNX Runtime Web 1.22.0-dev.20250409-89f8206ba4](https://www.npmjs.com/package/onnxruntime-web/v/1.22.0-dev.20250409-89f8206ba4). The two ONNX imports in the Transformers bundle resolve to the packaged WASM-only entry point. The extension ships the WASM loader and binary alongside it. The Transformers response reader delegates to LinguaMate’s streaming reader to report downloaded bytes when the response length is unavailable.

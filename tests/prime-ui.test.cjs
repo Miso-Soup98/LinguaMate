@@ -110,6 +110,43 @@ test("quick mouse passes cancel lookup; a deliberate hover performs one lookup",
   assert.equal(h.lookupRequests().length, 1, "remaining over one word must not refetch it");
 });
 
+test("a preview ignores quick passes, then starts lookup at 100 ms and keeps the old card stable while crossing words", async () => {
+  const h = primeHarness({ deferredLookup: true, wordPreview: word => "brief-" + word });
+  h.cues();
+  const [first, second] = h.prime.ui.learningLine.querySelectorAll(".lm-word");
+  h.advance(350); await h.flush();
+  h.hover(first); h.advance(99);
+  assert.ok(h.prime.ui.dict.classList.contains("lm-hidden"));
+  assert.equal(h.pendingLookups.length, 0);
+  h.advance(1);
+  assert.equal(h.pendingLookups.length, 1, "no second delay after displaying a preview");
+  assert.match(h.prime.ui.dict.textContent, /brief-Sentence/);
+  h.pendingLookups[0].callback({ ok: true, result: { word: first.dataset.word, translation: "complete" } });
+  await h.flush();
+  h.leave(first, second); h.hover(second, first); h.advance(80);
+  assert.match(h.prime.ui.dict.textContent, /complete/);
+  h.leave(second, first); h.hover(first, second); h.advance(500); await h.flush();
+  assert.equal(h.pendingLookups.length, 1);
+  assert.ok(first.classList.contains("lm-word-active"));
+  h.leave(first, second); h.hover(second, first); h.advance(20);
+  h.document.emit("click", { target: second });
+  h.advance(220);
+  assert.equal(h.pendingLookups.length, 2, "an explicit click skips the hover timer without a duplicate request");
+  assert.ok(second.classList.contains("lm-word-active"));
+});
+
+test("dragging a selection cancels a hover before it can open the card", () => {
+  const h = primeHarness();
+  h.cues();
+  const [first, second] = h.prime.ui.learningLine.querySelectorAll(".lm-word");
+  h.hover(first); h.advance(120);
+  h.window.getSelection = () => ({ isCollapsed: false });
+  h.advance(90);
+  h.leave(first, second); h.hover(second, first); h.advance(250);
+  assert.equal(h.lookupRequests().length, 0);
+  assert.ok(h.prime.ui.dict.classList.contains("lm-hidden"));
+});
+
 test("an open dictionary remains stable while crossing another word briefly", async () => {
   const h = primeHarness();
   h.cues();
@@ -290,6 +327,23 @@ test("scroll and resize close cards anchored to moving content", async () => {
   await h.flush();
   h.window.emit("resize");
   assert.equal(h.prime.ui.dict.classList.contains("lm-hidden"), true);
+});
+
+test("switching Prime cards reuses the loaded vocabulary snapshot without reading the entire list again", async () => {
+  const h = primeHarness({ initialVocab: [{ word: "Sentence", lang: "en", id: "saved" }] });
+  const [first, second] = h.cues()[0].querySelectorAll(".lm-word");
+  await h.storageChange({ vocab: { newValue: h.vocab.slice() } });
+  await h.prime.showDict(first);
+  assert.equal(h.prime.ui.dict.querySelector(".lm-dict-save").dataset.vocabState, "saved");
+  await h.prime.showDict(second);
+  assert.equal(h.prime.ui.dict.querySelector(".lm-dict-save").dataset.vocabState, "unsaved");
+  await h.prime.showDict(first);
+  assert.equal(h.prime.ui.dict.querySelector(".lm-dict-save").dataset.vocabState, "saved");
+  assert.equal(h.requests.filter(m => m.type === "LM_VOCAB_LIST").length, 0);
+  h.prime.ui.dict.querySelector(".lm-dict-save").click();
+  await h.flush();
+  assert.equal(h.requests.filter(m => m.type === "LM_VOCAB_LIST").length, 1);
+  assert.equal(h.vocab.length, 0);
 });
 
 test("the Prime dictionary button adds and removes its word with confirmed feedback", async () => {

@@ -143,7 +143,15 @@ async function handleMessage(message) {
     case "LM_WORD_PREVIEW": {
       if (!Array.isArray(message.lines) || message.lines.length > 6) throw new Error("invalid_preview_batch");
       const lines = message.lines.map(line => cleanText(line, "word", 500, false));
-      return { ok: true, glosses: await previewWords(lines, cleanLang(message.from), cleanLang(message.to)) };
+      const from = cleanLang(message.from), to = cleanLang(message.to);
+      if (from === "ja" && /^zh(?:-|$)/i.test(to)) {
+        if (message.readings !== undefined && (!Array.isArray(message.readings) || message.readings.length !== lines.length)) {
+          throw new Error("invalid_preview_readings");
+        }
+        const readings = (message.readings || []).map(reading => cleanText(reading, "reading", 500));
+        return { ok: true, glosses: await lmJapaneseService.previewChinese(lines, readings, to) };
+      }
+      return { ok: true, glosses: await previewWords(lines, from, to) };
     }
     case "LM_GLOSS_TRANSLATE": {
       if (!Array.isArray(message.lines) || message.lines.length > 8) throw new Error("invalid_gloss_batch");

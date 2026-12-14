@@ -71,6 +71,23 @@ var lmWordCard = (() => {
     if (index < 0 || !word) return escape(context);
     return escape(context.slice(0, index)) + "<mark>" + escape(context.slice(index, index + word.length)) + "</mark>" + escape(context.slice(index + word.length));
   }
+
+  // A literal Chinese match is only a hint. Do not promote a single
+  // character, a fragment of a definition or a match shared across senses.
+  function chineseMatch(items, translation) {
+    if (items.length < 2 || !translation) return null;
+    const matches = [];
+    items.forEach((item, index) => {
+      for (const clause of (item.gloss || "").split(/[；;]/)) {
+        const term = clause.trim();
+        if (/^\p{Script=Han}{2,12}$/u.test(term) && translation.includes(term)) {
+          matches.push({ index, term });
+        }
+      }
+    });
+    if (!matches.length || matches.some(match => match.index !== matches[0].index)) return null;
+    return matches.sort((a, b) => b.term.length - a.term.length)[0];
+  }
   function html(data, context, from) {
     const japanese = /^ja(?:-|$)/i.test(from);
     const headword = data.dictionaryHeadword || data.word;
@@ -81,9 +98,10 @@ var lmWordCard = (() => {
     return `<section class="lm-word-card">
       <section class="lm-card-context"><div class="lm-card-label">本句参考</div>
         <div class="lm-dict-context">${context ? highlight(context, data.word) : "没有原句。划选字幕中的完整词组，可以查询搭配和习语。"}</div>
-        ${context ? '<div class="lm-context-translation" aria-live="polite">正在翻译原句…</div><button type="button" class="lm-card-retry" hidden>重试原句翻译</button><div class="lm-card-muted">整句机器翻译，供判断语境；不等于已确定这个词的含义。</div>' : ""}
+        ${context ? '<div class="lm-context-translation" aria-live="polite">正在翻译原句…</div><button type="button" class="lm-card-retry" hidden>重试原句翻译</button><div class="lm-card-muted lm-context-source">整句机器翻译，供判断语境。</div>' : ""}
       </section>
       <section class="lm-card-context-senses" hidden></section>
+      ${data.expression ? `<button type="button" class="lm-card-expression">查搭配「${escape(data.expression)}」</button>` : ""}
       ${(data.englishForms || []).length ? `<div class="lm-card-forms">词典原形参考：${data.englishForms.map((form) => `${escape(form.surface)} → ${escape(form.lemma)}`).join("；")}</div>` : ""}
       <div class="lm-card-label lm-senses-title"></div><div class="lm-card-senses"></div>
       <button type="button" class="lm-card-more" hidden></button>
@@ -96,12 +114,18 @@ var lmWordCard = (() => {
       <form class="lm-card-query"><label>查完整词组／校正查询<input aria-label="查完整词组或校正查询" maxlength="200" value="${escape(data.word)}"></label><button type="submit">查询</button></form>
     </section>`;
   }
-  function bind(container, { data, context = "", from, to, send, isCurrent = () => true, onSaveMeaning, onQuery, onResize = () => {} }) {
+  function bind(container, { data, context = "", contextTranslation = "", from, to, send, isCurrent = () => true, onSaveMeaning, onQuery, onResize: reposition = () => {} }) {
     const root = container.querySelector(".lm-word-card");
     if (!root) return;
     const alive = () => root.isConnected && container.contains(root) && isCurrent();
+    // Both players position the finished card just after bind(). Measuring
+    // each section during the initial render forces repeated synchronous layout.
+    let mounting = true;
+    const onResize = () => { if (!mounting && alive()) reposition(); };
     const items = flatten(data);
-    items.forEach((item) => {
+    const japaneseChinese = /^ja(?:-|$)/i.test(from) && /^zh(?:-|$)/i.test(to);
+    // An English cache entry such as rock → 摇滚 must never overwrite 岩石.
+    if (!japaneseChinese) items.forEach((item) => {
       item.gloss = remembered("en", to, item.definition) || item.gloss || "";
       if (item.gloss) remember("en", to, item.definition, item.gloss);
     });
@@ -117,6 +141,18 @@ var lmWordCard = (() => {
     const contextRetry = root.querySelector(".lm-card-retry");
     const contextual = root.querySelector(".lm-card-context-senses");
     const contextChoices = new Map();
+    function showChineseMatch(translated) {
+      if (data.expression) return;
+      const match = chineseMatch(items, translated);
+      if (!match) return;
+      const { index, term } = match;
+      contextChoices.set(index, term);
+      contextual.hidden = false;
+      contextual.innerHTML = `<div class="lm-card-label">本句译文用词 · 供参考</div>
+        <div class="lm-entry"><div class="lm-gloss">${escape(term)}</div>
+        <div class="lm-card-muted">与词典义项 ${index + 1} 用词相同</div>
+        <button type="button" data-save-sense="${index}" data-context-sense="true">收藏此义项</button></div>`;
+    }
     async function showContextMatches(english) {
       const matches = contextMatches(items, english, `${data.word} ${data.dictionaryHeadword || ""} ${(data.englishForms || []).map((form) => form.lemma).join(" ")}`);
       if (!matches.length || !alive()) return;
@@ -135,22 +171,44 @@ var lmWordCard = (() => {
       onResize();
     }
     function render() {
-      root.querySelector(".lm-senses-title").textContent = items.length ? `词典义项 · ${items.length} 项` : "词语译文（未匹配到词典）";
+      root.querySelector(".lm-senses-title").textContent = items.length ? `词典义项 · ${items.length} 项` : japaneseChinese ? "" : "词语译文（未匹配到词典）";
       meanings.innerHTML = items.length ? items.slice(0, visible).map((item, index) => `<article class="lm-entry" data-sense="${index}">
         <div class="lm-pos" title="${escape(item.pos)}">${escape(item.posLabel || posNames[item.pos] || item.pos || "释义")}${item.headword && item.headword !== data.word ? ` · ${escape(item.headword)}` : ""}${item.reading ? ` · ${escape(item.reading)}` : ""}</div>
-        <div class="lm-gloss">${index + 1}. ${escape(item.gloss || item.definition)}</div>
-        ${item.gloss && item.gloss !== item.definition ? `<div class="lm-def">原文释义：${escape(item.definition)}</div>` : ""}
+        <div class="lm-gloss">${index + 1}. ${japaneseChinese && !item.gloss ? "英文原义 · " : ""}${escape(item.gloss || item.definition)}</div>
+        ${item.gloss && item.gloss !== item.definition ? japaneseChinese ?
+          `<details class="lm-card-original"><summary>英文原义</summary><div class="lm-def">原文释义：${escape(item.definition)}</div></details>` :
+          `<div class="lm-def">原文释义：${escape(item.definition)}</div>` : ""}
         ${item.usage ? `<div class="lm-def">用法：${escape(item.usage)}</div>` : ""}
         ${item.example ? `<div class="lm-ex">例：${escape(item.example)}</div><div class="lm-example-translation" aria-live="polite">${escape(item.exampleTranslation)}</div>${sameLanguage ? "" : `<button type="button" data-example="${index}">翻译例句</button>`}` : ""}
         ${(item.synonyms || []).length ? `<div class="lm-syn">近义：${escape(item.synonyms.join("、"))}</div>` : ""}
         <button type="button" class="lm-sense-save" data-save-sense="${index}" ${choiceBusy ? "disabled" : ""}>收藏此义项</button>
-      </article>`).join("") : `<div class="lm-gloss">${escape(data.translation || "暂无译文。可核对原文或查询完整词组。")}</div>`;
+      </article>`).join("") : japaneseChinese ? "" : `<div class="lm-gloss">${escape(data.translation || "暂无译文。可核对原文或查询完整词组。")}</div>`;
       more.hidden = visible >= items.length;
       more.textContent = `更多义项（还有 ${Math.max(0, items.length - visible)} 项）`;
       onResize();
     }
+    async function translateDirectWord() {
+      const summary = container.querySelector(".lm-dict-trans");
+      const cached = remembered("ja", to, data.directWord);
+      if (summary) summary.textContent = cached || "正在直译日语原词…";
+      glossRetry.hidden = true;
+      let text = cached;
+      if (!text) {
+        try {
+          const response = await request(send, "LM_TRANSLATE", { text: data.directWord, from: "ja", to });
+          if (response?.ok) text = response.result?.text || "";
+        } catch (_) {}
+      }
+      if (alive()) {
+        data.translation = text;
+        if (summary) summary.textContent = text || "原词直译暂不可用";
+        glossRetry.hidden = Boolean(text);
+        onResize();
+      }
+      return text;
+    }
     async function translateVisible() {
-      if (glossBusy || sameLanguage || !alive()) return;
+      if (glossBusy || sameLanguage || japaneseChinese || !alive()) return;
       const pending = items.slice(0, visible).filter((item) => !item.gloss && !attempted.has(item));
       if (!pending.length) return;
       glossBusy = true;
@@ -191,23 +249,38 @@ var lmWordCard = (() => {
     }
     async function translateContext() {
       if (!contextOutput || contextBusy || !alive()) return;
-      contextBusy = true; contextRetry.hidden = true;
-      contextOutput.textContent = remembered(from, to, context) || "正在翻译原句…";
-      const englishContext = /^en(?:-|$)/i.test(from) ? Promise.resolve(context)
-        : /^en(?:-|$)/i.test(to) ? null
-        : request(send, "LM_TRANSLATE", { text: context, from, to: "en" }).then((response) => response?.ok ? response.result?.text || "" : "").catch(() => "");
-      let response;
-      try { response = await request(send, "LM_TRANSLATE", { text: context, from, to }); } catch (_) {}
-      if (!alive()) return;
-      contextBusy = false;
-      const translated = response?.ok && response.result?.text;
+      const englishSource = /^en(?:-|$)/i.test(from);
+      const englishContext = items.length && !japaneseChinese && !englishSource && !sameLanguage
+        ? request(send, "LM_TRANSLATE", { text: context, from, to: "en" }).then((response) => response?.ok ? response.result?.text || "" : "").catch(() => "")
+        : null;
+      let translated = contextTranslation || remembered(from, to, context);
+      if (contextTranslation) root.querySelector(".lm-context-source").textContent = "取自当前字幕译文，供判断语境。";
+      if (!translated) {
+        contextBusy = true; contextRetry.hidden = true;
+        contextOutput.textContent = "正在翻译原句…";
+        try {
+          const response = await request(send, "LM_TRANSLATE", { text: context, from, to });
+          if (response?.ok) translated = response.result?.text;
+        } catch (_) {}
+        if (!alive()) return;
+        contextBusy = false;
+      }
       contextOutput.textContent = translated || "原句翻译暂不可用，仍可阅读和收藏词典义项。";
       contextRetry.hidden = Boolean(translated);
+      if (japaneseChinese) showChineseMatch(translated);
       onResize();
-      showContextMatches(englishContext ? await englishContext : translated || "");
+      if (japaneseChinese || !items.length) return;
+      const reference = englishContext ? await englishContext : englishSource ? context : translated;
+      if (reference && alive()) showContextMatches(reference);
     }
+    root.querySelector(".lm-card-expression")?.addEventListener("click", () => {
+      if (alive()) onQuery?.(data.expression);
+    });
     more.addEventListener("click", () => { visible += 6; render(); translateVisible(); });
-    glossRetry.addEventListener("click", () => { attempted.clear(); translateVisible(); });
+    glossRetry.addEventListener("click", () => {
+      if (japaneseChinese && data.directWord) data.wordTranslation = translateDirectWord();
+      else { attempted.clear(); translateVisible(); }
+    });
     contextRetry?.addEventListener("click", translateContext);
     root.addEventListener("click", async (event) => {
       const save = event.target.closest("[data-save-sense]");
@@ -250,13 +323,15 @@ var lmWordCard = (() => {
       const query = event.currentTarget.querySelector("input").value.trim();
       if (query && query.length <= 200 && alive()) onQuery?.(query);
     });
-    if (items[0]?.gloss) {
+    if (items[0]?.gloss && !data.expression && !(japaneseChinese && data.translation)) {
       data.translation = items[0].gloss;
       const summary = container.querySelector(".lm-dict-trans");
       if (summary) summary.textContent = data.translation;
     }
     render(); translateVisible(); translateContext();
+    if (japaneseChinese && data.directWord) data.wordTranslation = translateDirectWord();
+    mounting = false;
     return { get items() { return items; } };
   }
-  return { html, bind, flatten, highlight, contextMatches, invalidateContext };
+  return { html, bind, flatten, highlight, contextMatches, chineseMatch, invalidateContext };
 })();

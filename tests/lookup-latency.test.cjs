@@ -86,7 +86,7 @@ test('returning to a staged English lookup includes translated glosses immediate
   assert.equal(next.context,'Another sentence.');assert.equal(first.entries[0].items[0].gloss,'');assert.equal(calls,2);
 });
 
-test('Japanese matched entries survive shard eviction and restore cached glosses', async()=>{
+test('Japanese common Chinese meanings survive shard eviction and ignore cached English glosses', async()=>{
   const reads=[],scope=vm.createContext({setTimeout,clearTimeout,Response,DecompressionStream,
     chrome:{runtime:{getURL:file=>'chrome-extension://fixture/'+file}},
     fetch:async url=>{const file=url.replace('chrome-extension://fixture/','').replace(/^\//,'');reads.push(file);return new Response(fs.readFileSync(path.join(root,file)));},
@@ -97,8 +97,8 @@ test('Japanese matched entries survive shard eviction and restore cached glosses
   for(const word of ['銀行','天気','飲む','日本','見る','取る','学校','駅','犬','歩く','仕事','音楽'])await service.lookup(word,'en','',{},true);
   assert.ok(new Set(reads.filter(file=>/extended\/\d+/.test(file))).size>4);
   const before=reads.length;
-  scope.cacheGet=key=>key===`t:en:zh-CN:${first.entries[0].items[0].definition}`?{text:'吃'}:null;
+  scope.cacheGet=key=>key===`t:en:zh-CN:${first.entries[0].items[0].definition}`?{text:'错误的英文转译'}:null;
   const again=await service.lookup('食べた','zh-CN','猫が食べた。',{},true);
   assert.equal(reads.length,before,'returning to a known word does not read/decompress an evicted shard');
-  assert.equal(again.entries[0].items[0].gloss,'吃');assert.equal(again.translation,'吃');
+  assert.equal(again.entries[0].items[0].gloss,'吃；食用');assert.equal(again.translation,'吃；食用');
 });

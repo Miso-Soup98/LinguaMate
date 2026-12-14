@@ -73,6 +73,7 @@ function harness(options = {}) {
     send,
     createItem: options.createItem || (() => ({ translation: "你好", context: "Hello world" })),
     japanese: options.japanese,
+    initialVocab: options.initialVocab,
     onChange: options.onChange || ((change) => changes.push(change))
   });
   return {
@@ -122,6 +123,37 @@ test("initial read renders an accessible unsaved button and live status", async 
   assert.equal(h.status.getAttribute("role"), "status");
   assert.equal(h.status.getAttribute("aria-live"), "polite");
   assert.equal(h.button.disabled, false);
+});
+
+test("a loaded notebook renders synchronously but delayed storage changes never reverse the intended action", async () => {
+  const saved = { id: "recent", word: "hello", lang: "en" };
+  const addedElsewhere = harness({ initialVocab: [], items: [saved] });
+  assert.equal(addedElsewhere.button.dataset.vocabState, "unsaved");
+  assert.equal(addedElsewhere.calls.length, 0);
+  assert.equal(await addedElsewhere.binding.ready, true);
+  await addedElsewhere.button.click();
+  assert.equal(addedElsewhere.button.dataset.vocabState, "saved");
+  assert.deepEqual(addedElsewhere.calls.map(call => call.type), ["LM_VOCAB_LIST"]);
+  const removedElsewhere = harness({ initialVocab: [saved], items: [] });
+  assert.equal(removedElsewhere.button.dataset.vocabState, "saved");
+  assert.equal(removedElsewhere.calls.length, 0);
+  await removedElsewhere.button.click();
+  assert.equal(removedElsewhere.button.dataset.vocabState, "unsaved");
+  assert.deepEqual(removedElsewhere.calls.map(call => call.type), ["LM_VOCAB_LIST"]);
+});
+
+test("a saved meaning uses fresh storage identity, and a failed refresh prevents writes from stale data", async () => {
+  const h = harness({ initialVocab: [], items: [{ id: "elsewhere", word: "hello", lang: "en" }] });
+  assert.equal(await h.binding.saveMeaning("你好"), true);
+  assert.equal(h.calls[0].type, "LM_VOCAB_LIST");
+  assert.equal(h.calls[1].type, "LM_VOCAB_UPDATE");
+  assert.equal(h.calls[1].payload.id, "elsewhere");
+  h.overrides.LM_VOCAB_LIST = [{ ok: false }];
+  assert.equal(await h.button.click(), false);
+  assert.equal(h.mutations().length, 1);
+  assert.equal(h.button.dataset.vocabState, "error");
+  await h.binding.refresh();
+  assert.equal(h.button.dataset.vocabState, "saved");
 });
 
 test("one click confirms addition, and the next confirms removal using the stored id", async () => {

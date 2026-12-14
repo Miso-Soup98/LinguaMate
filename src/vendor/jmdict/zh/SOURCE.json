@@ -1,0 +1,64 @@
+{
+  "source": "Tomoshi dictionary open data (Y1Z), derived from JMdict / EDRDG",
+  "url": "https://github.com/tomoshi-app/tomoshi-dict-data/releases/download/v2026-11-16/tomoshi-dict-open.db.zst",
+  "archiveSha256": "793d26a8963bff8b4dc39e83190d6f1608449f25aa5a8b5f9163c44e8c39b684",
+  "license": "CC-BY-SA-4.0",
+  "tables": [
+    "entries",
+    "zh_defs",
+    "zh_defs_zhtw"
+  ],
+  "buckets": 16,
+  "jmdict": "2026-10-19",
+  "modification": "Matched original JMdict entry IDs and gloss lists. Retained Chinese definitions and notes only, compressed by locale and entry ID.",
+  "counts": {
+    "zh-CN": {
+      "common": 22492,
+      "entries": 216872,
+      "senses": 250839,
+      "expressions": 10189
+    },
+    "zh-TW": {
+      "common": 22492,
+      "entries": 216872,
+      "senses": 250839,
+      "expressions": 10189
+    }
+  },
+  "outputSha256": {
+    "zh-CN-common.json.gz": "ed19ce98e7c547c4dd3fccf6031c870eb685fd7f399850e2121ae2ea7ee9b30e",
+    "zh-CN-00.json.gz": "163f15de687685127c49e27dcf05b9f01d62f252688660f3354f06e283fc070d",
+    "zh-CN-01.json.gz": "01c498f56a743f37059c220c3c80d46f4decf06f1a7ae2dec0b55661e725debf",
+    "zh-CN-02.json.gz": "5528946cfbb242e7bfe77194a9f88f0c5ef273b578e3150ce3fd65db1d1b7221",
+    "zh-CN-03.json.gz": "74d40434678d27481066fa13e395297bef2d9eba7e773b5d63976955bcb5e660",
+    "zh-CN-04.json.gz": "df8170a678952d2b79a64ba28ce30c6d127559ea9e10c6e21c46323253f9cf44",
+    "zh-CN-05.json.gz": "79e0a9513430408b63df85a973b132be7e6eff7f8035f6df598458ba9f7a04bf",
+    "zh-CN-06.json.gz": "003e2bf42ef2b4936276711b9071861cd5a0adde6ecc1e87ec0d3d154052aee4",
+    "zh-CN-07.json.gz": "b89aa89f8d96a72e985a8baf9f60c20b727a975d42049e9717b1264c63097d3f",
+    "zh-CN-08.json.gz": "a0dc4e5497d6c80f5ac6d6de530b094970d746e6daaeeaf76979c31ed951673e",
+    "zh-CN-09.json.gz": "85da0e7ba420a1bf59a8e4605f7daf6314be59c3e5e592b224dab8c36ffbac82",
+    "zh-CN-10.json.gz": "7f4e26a048c7089e3f55670120f833515b05dfea5baa41b357d572c26ee768b5",
+    "zh-CN-11.json.gz": "cb1b7aa565fba07373ecd51addf693735df0f6511626ed5d2b4bd514c338d1dd",
+    "zh-CN-12.json.gz": "c7377bc6c8a867e3da1df31775ae4aa7fde16b828a8fce41830593caa53a533f",
+    "zh-CN-13.json.gz": "5a37083badd61aefd7b6c4888c1e3e929e63938ff74cab41cb429a175f845c5c",
+    "zh-CN-14.json.gz": "dfc08caf45e487f5ad8311345a400f2d0e5278e445505ce6d3c6555ecc3f919a",
+    "zh-CN-15.json.gz": "26ad009cb2087edb7278b21127b58e8958caff214685f5bd2cbde4cffbadca97",
+    "zh-TW-common.json.gz": "2b25f9c12d62c9eacdd8622df34989819710b7e17ac0f388772c7c707509052f",
+    "zh-TW-00.json.gz": "5ef61f4f9838e719d00ff3d3702b86e1b99f7403beb3dabb160eaf5d27016a75",
+    "zh-TW-01.json.gz": "b409bec84d0063f5c32913726e0dac9431e8b99fd4cdce21e1ac0438f7a82f01",
+    "zh-TW-02.json.gz": "e3efe57ffedb466e0f5b8dc9d58434d92945cd52a7b4ada3d3ec899b501cc29c",
+    "zh-TW-03.json.gz": "4a8a7c938b009e7f3c58b7c237f8778d3605f50fe943b02210d75b0cbba49cf6",
+    "zh-TW-04.json.gz": "57edc2d70680a22284b265c7d007815e2e6d8168832f34e6fffb476f03d9e995",
+    "zh-TW-05.json.gz": "98b0486326d72a118a703ff52f6ba042306a72fcc227feafbfe91b40effcc02a",
+    "zh-TW-06.json.gz": "8b16652070d67e2a7895bc17f50026b319bf0055766903c41d9288ed6cadebdb",
+    "zh-TW-07.json.gz": "50d5046b6be70e239754995085aeb67980cebecd1d92f8dd9ce4e72245bc4527",
+    "zh-TW-08.json.gz": "a16f3d2678135f6fadc59bee68ee80aaac21ad68e1a5496f8eb98017945c5d08",
+    "zh-TW-09.json.gz": "5388b959a2ec5967f06daa8c929937fb413897a3d766293b21028fb7e0a3ff4c",
+    "zh-TW-10.json.gz": "92edaebe0341146190835140e4e22413f182a2041d3c8abe4de78a1555327bb8",
+    "zh-TW-11.json.gz": "fc5acec10370f52c07fa75cb06842df911462506bba2f4d4834f93bbfebd77a5",
+    "zh-TW-12.json.gz": "15589b37dee1d2ce9a60e78ca627e714c0e1ae27543a0160ea4cf5a0a9fea6bd",
+    "zh-TW-13.json.gz": "3e3d576b983e3c42ed00e219fb4ff2f3b48d7570d9c8c33fdecffc2339843e17",
+    "zh-TW-14.json.gz": "3f1acfd6c6e8b7da4483200e3008ad4e9014b262fd9fbca0378c4282a8fadf7a",
+    "zh-TW-15.json.gz": "095e2c7246b325fdbf0a8ed45ca4e8d33a84f3a81fa20e61a98ea9dda1503a96"
+  }
+}

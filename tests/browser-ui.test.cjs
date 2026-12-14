@@ -18,6 +18,7 @@ window.fixtureData = {sync:{},local:{vocab:[],known:{}}};
 window.fixtureListeners = [];
 window.fixtureLookups = [];
 window.fixtureDeferredLookup = false;
+window.fixtureTranslations = [];
 function area(name) {
   return {
     async get(defaults) { return structuredClone({...defaults,...fixtureData[name]}); },
@@ -39,7 +40,10 @@ window.chrome = {
       if(!fixtureDeferredLookup) callback({ok:true,result:{word:message.word,translation:'fixture meaning'}});
       return;
     }
-    if(message.type==='LM_TRANSLATE') return callback({ok:true,result:{text:message.text}});
+    if(message.type==='LM_TRANSLATE') {
+      fixtureTranslations.push(message);
+      return callback({ok:true,result:{text:message.text}});
+    }
     if(message.type==='LM_JA_ANALYZE') return callback({ok:true,tokens:Array.from(new Intl.Segmenter('ja',{granularity:'word'}).segment(message.text),part=>({text:part.segment,surface:part.segment,lemma:part.segment,isWordLike:part.isWordLike,reading:part.segment==='字幕'?'じまく':'',baseReading:'',pos:'',conjugation:{labels:[]}}))});
     handleMessage(message).then(callback,error=>callback({ok:false,error:String(error.message)}));
   }},
@@ -144,8 +148,12 @@ y.replacePageRequest(async(type,data)=>{
  if(type==='LM_FETCH_TRACK')return {text:JSON.stringify({events:[{tStartMs:0,dDurationMs:1800,segs:[{utf8:y.state.settings.learningLang==='ja'?'日本語の字幕です。':'English caption.'}]}]})};
 });
 y.state.cues=[{start:0,end:1800,text:'hello world'}];
+y.state.nativeCues=[{start:0,end:1800,text:'平台字幕译文'}];
 y.renderTranscript();y.renderCurrent();
+const beforeCard=fixtureTranslations.length;
 await y.showDict(y.ui.learningLine.querySelector('.lm-word'));await y.ui.vocabButton.ready;
+fixtureCheck('YouTube reuses aligned subtitles in the card without sending the sentence again',
+  y.ui.dict.querySelector('.lm-context-translation').textContent==='平台字幕译文'&&fixtureTranslations.length===beforeCard);
 let button=y.ui.dict.querySelector('.lm-dict-save');button.click();await y.ui.vocabButton.pending;
 fixtureCheck('YouTube persists a confirmed save',fixtureData.local.vocab.length===1&&button.getAttribute('aria-pressed')==='true');
 button.click();await y.ui.vocabButton.pending;
@@ -276,7 +284,11 @@ fixtureCheck('Prime waits for subtitles before offering a download',p.ui.archive
 p.applyTrack('<tt xml:lang="en"><body><div><p begin="0s" end="1.8s">hello world</p><p begin="3s" end="4.5s">another sentence</p></div></body></tt>');
 await settleFixture();
 fixtureCheck('Prime parses full XML subtitles with the real DOM',p.state.cues.length===2&&p.state.fullTrack);
+p.state.native[0]='本句已译';
+const beforeCard=fixtureTranslations.length;
 await p.showDict(p.ui.learningLine.querySelector('.lm-word'));await p.ui.vocabButton.ready;
+fixtureCheck('Prime reuses the translation for this cue without sending it again',
+  p.ui.dict.querySelector('.lm-context-translation').textContent==='本句已译'&&fixtureTranslations.length===beforeCard);
 let button=p.ui.dict.querySelector('.lm-dict-save');button.click();await p.ui.vocabButton.pending;
 fixtureCheck('Prime dictionary saves through the real storage queue',fixtureData.local.vocab.length===1&&button.getAttribute('aria-pressed')==='true');
 button.click();await p.ui.vocabButton.pending;

@@ -48,12 +48,79 @@ test("lookup uses the contextual dictionary form, real dictionary meanings and b
   assert.equal(card.word, "来なかった");
   assert.equal(card.japanese.lemma, "来る");
   assert.equal(card.japanese.baseReading, "くる");
-  assert.match(card.translation, /译义:to come/);
-  assert.equal(card.translationSource, "词典释义的机器翻译");
+  assert.match(card.translation, /^来/);
+  assert.match(card.translationSource, /Tomoshi/);
   assert.ok(card.entries.some((entry) => /come/.test(entry.items[0].definition)));
-  assert.ok(card.entries.slice(0, 6).every((entry) => entry.items[0].gloss.startsWith("译义:")));
+  assert.ok(card.entries.slice(0, 6).every((entry) => /\p{Script=Han}/u.test(entry.items[0].gloss)));
   assert.match(card.dictionarySource, /JMdict/);
   assert.equal(card.dictionaryMatched, true);
+});
+
+test("Chinese cards match Japanese records locally, including English homonyms and rare senses", async () => {
+  const { service, reads, context } = harness();
+  const calls = [];
+  context.translateText = context.translateLines = async (...args) => { calls.push(args); return []; };
+  context.cacheGet = () => ({ text: "摇滚" });
+  const sentence = "岩石になっているヤツらは無機質";
+  const rock = await service.lookup("岩石", "zh-CN", sentence, {}, true);
+  assert.equal(rock.entries[0].items[0].definition, "rock");
+  assert.equal(rock.translation, "岩石；岩");
+  assert.equal(rock.entries[0].items[0].gloss, rock.translation);
+  assert.equal(reads.filter(url => /extended\/\d+/.test(url)).length, 0);
+  const previews = await service.previewChinese(["岩石", "岩石", "銀行"], ["がんせき", "せき", "ぎんこう"], "zh-CN");
+  assert.deepEqual(Array.from(previews), ["岩石；岩", "", "银行"]);
+  for (const [surface, translation] of [["春", /春天/], ["手紙", /信件/], ["試合", /比赛/], ["秋", /秋天/],
+    ["光", /光/], ["右", /右侧/], ["ぶっ殺してやる", /杀死/], ["勉強した", /学习/], ["気象衛星", /气象卫星/]]) {
+    const result = await service.lookup(surface, "zh-CN", "");
+    assert.match(result.translation, translation, surface);
+  }
+  const traditional = await service.lookup("銀行", "zh-TW", "", {}, true);
+  assert.match(traditional.translation, /銀行/);
+  assert.equal(reads.filter(url => url.endsWith("zh-CN-common.json.gz")).length, 1);
+  assert.deepEqual(calls, []);
+  const english = await service.lookup("岩石", "en", sentence);
+  assert.equal(english.translation, "rock");
+});
+
+test("the selected inflection finds an adjacent Japanese expression without leaking to other occurrences", async () => {
+  const { service } = harness();
+  const line = "水を飲んだ。薬を飲んだ。";
+  const water = await service.lookup("飲んだ", "zh-CN", line, { start: 2 }, true);
+  const drug = await service.lookup("飲んだ", "zh-CN", line, { start: line.lastIndexOf("飲んだ") }, true);
+  assert.equal(water.translation, "喝水");
+  assert.equal(drug.expression, "薬を飲む");
+  assert.match(drug.translation, /服药/);
+  const complete = await service.lookup(drug.expression, "zh-CN", line, { isPhrase: true }, true);
+  assert.equal(complete.translation, drug.translation);
+  assert.equal(complete.directWord, "");
+  assert.ok(drug.entries.length > 1);
+  const last = await service.lookup("飲んだ", "zh-CN", "薬を買ってから飲んだ。", {}, true);
+  assert.equal(last.expression, "");
+  assert.match(last.translation, /^喝/);
+  for (const [surface, sentence, meaning] of [["かけた", "電話をかけた。", /打电话/],
+    ["引いてみた", "辞書を引いてみた。", /查字典/], ["引いた", "風邪を引いた。", /感冒/],
+    ["貸してくれ", "手を貸してくれ。", /帮忙/], ["取った", "休暇を取った。", /休假/]]) {
+    const card = await service.lookup(surface, "zh-CN", sentence, {}, true);
+    assert.match(card.translation, meaning, sentence);
+    assert.match(card.summaryLabel, /本句搭配/);
+  }
+});
+
+test("a missing Chinese sense falls back to Japanese input, not the English definition", async () => {
+  const { service, context } = harness();
+  const load = context.fetch, calls = [];
+  context.fetch = url => url.includes("/jmdict/zh/") ? Promise.reject(new Error("missing")) : load(url);
+  context.translateLines = async () => { throw new Error("unexpected English pivot"); };
+  context.translateText = async (...args) => { calls.push(args); return {text:"岩石"}; };
+  const pending = await service.lookup("岩石", "zh-CN", "岩石だ。", {}, true);
+  assert.equal(pending.directWord, "岩石");
+  assert.deepEqual(calls, [], "staged cards render local analysis without waiting on a network request");
+  const result = await service.lookup("岩石", "zh-CN", "岩石だ。", {});
+  assert.deepEqual(calls, [["岩石", "ja", "zh-CN"]]);
+  assert.equal(result.translation, "岩石");
+  assert.equal(result.entries[0].items[0].gloss, "");
+  assert.equal(result.entries[0].items[0].definition, "rock");
+  assert.equal(result.summaryLabel, "日语原词直译");
 });
 
 test("range lookup keeps a full phrase and never saves it as its first word", async () => {
@@ -214,6 +281,7 @@ test("dictionary matching respects headword-specific readings and sense restrict
   const dict = { index: new Map([["甲", [entry]], ["乙", [entry]], ["こう", [entry]]]) };
   assert.equal(service.matchingEntries(dict, "甲", "こう")[0].s.length, 1);
   assert.equal(service.matchingEntries(dict, "甲", "おつ").length, 0);
+  assert.equal(service.matchingEntries(dict, "乙", "おつ")[0].s[0].sourceIndex, 1);
   assert.equal(service.matchingEntries(dict, "乙", "おつ")[0].s[0].g[0], "second");
   assert.equal(service.matchingEntries(dict, "こう", "")[0].s.length, 1, "kana lookup must not leak a sense restricted to another spelling/reading");
   assert.equal(service.matchingEntries(dict, "こう", "")[0].r.length, 1);

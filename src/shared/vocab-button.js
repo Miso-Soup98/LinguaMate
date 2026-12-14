@@ -1,6 +1,6 @@
 // Bind one word card to the persistent vocabulary list. All state belongs to this
 // button, so a slow response cannot change a newer card for another word.
-function lmBindVocabButton(button, { word, lang, send, createItem, onChange, japanese }) {
+function lmBindVocabButton(button, { word, lang, send, createItem, onChange, japanese, initialVocab }) {
   const boundWord = String(word || "").trim();
   const boundLang = String(lang || "und").trim();
   const normalize = (value) => String(value || "").normalize("NFC").trim().toLowerCase();
@@ -10,18 +10,20 @@ function lmBindVocabButton(button, { word, lang, send, createItem, onChange, jap
     const value = typeof japanese === "function" ? japanese() : japanese;
     return /^ja(?:-|$)/i.test(boundLang) && value && typeof value === "object" ? value : null;
   };
-  function matches(item) {
-    if (!item || languageKey(item.lang) !== languageKey(boundLang)) return false;
+  function findSaved(vocab) {
     const target = analysis();
-    if (!target?.lemma) return normalize(item.word) === normalize(boundWord);
-    const lemma = normalize(target.lemma);
-    const surface = normalize(target.surface || boundWord);
-    if (!item.japanese) return [lemma, surface].includes(normalize(item.word));
-    if (normalize(item.japanese.lemma || item.word) !== lemma) return false;
-    const targetReading = kana(target.baseReading || target.reading);
-    const storedReading = kana(item.japanese.baseReading || item.japanese.reading);
-    if (targetReading !== storedReading) return false;
-    return !target.entryId || !item.japanese.entryId || target.entryId === item.japanese.entryId;
+    const language = languageKey(boundLang);
+    const lemma = normalize(target?.lemma || boundWord);
+    const surface = normalize(target?.surface || boundWord);
+    const targetReading = kana(target?.baseReading || target?.reading);
+    return vocab.find(item => {
+      if (!item || languageKey(item.lang) !== language) return false;
+      if (!target?.lemma) return normalize(item.word) === lemma;
+      if (!item.japanese) return [lemma, surface].includes(normalize(item.word));
+      if (normalize(item.japanese.lemma || item.word) !== lemma) return false;
+      if (targetReading !== kana(item.japanese.baseReading || item.japanese.reading)) return false;
+      return !target.entryId || !item.japanese.entryId || target.entryId === item.japanese.entryId;
+    }) || null;
   }
   const status = (button.ownerDocument || document).createElement("div");
   status.className = "lm-vocab-status";
@@ -65,7 +67,7 @@ function lmBindVocabButton(button, { word, lang, send, createItem, onChange, jap
       if (!response || response.ok !== true || !Array.isArray(response.vocab)) {
         throw new Error("vocabulary_list_failed");
       }
-      savedItem = response.vocab.find(matches) || null;
+      savedItem = findSaved(response.vocab);
       known = true;
     } catch (error) {
       known = false;
@@ -187,6 +189,17 @@ function lmBindVocabButton(button, { word, lang, send, createItem, onChange, jap
     event.preventDefault();
     return toggle();
   });
-  const ready = refresh();
+  // Both players already keep a storage-backed snapshot for subtitle markers.
+  // Avoid transferring the entire notebook on every hover. All mutations
+  // still call readLatest() so a delayed storage event cannot invert a click.
+  if (Array.isArray(initialVocab)) {
+    savedItem = findSaved(initialVocab);
+    known = true;
+    render();
+    pending = Promise.resolve(true);
+  } else {
+    refresh();
+  }
+  const ready = pending;
   return { ready, refresh, saveMeaning, get pending() { return pending; } };
 }
