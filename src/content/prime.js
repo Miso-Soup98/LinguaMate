@@ -16,6 +16,7 @@
     token: 0,
     fullTrack: false,
     episodeTrack: false,
+    provisionalTrack: false,
     trackClock: "content",
     adActive: false,
     followTranscript: true,
@@ -32,16 +33,22 @@
   let liveSample = null;
   const liveSelector = "[class*='captions-text'], [class*='CaptionsText']";
   const liveLookaheadMs = 500;
-  const playback = { timeline: lmPrimeTimeline.create(), manifest: false, scope: "", last: null, ad: null, pendingTrack: null, pendingTimeline: null };
+  const playback = {
+    timeline: lmPrimeTimeline.create(), manifest: false, scope: "", episode: 0,
+    programme: null, last: null, ad: null, pendingTrack: null, pendingTimeline: null
+  };
 
-  function elementVisible(element) {
+  function elementVisible(element, nativeCaption = false) {
     if (!element?.isConnected) return false;
     for (let node = element; node?.nodeType === 1; node = node.parentElement) {
       // Prime marks its rendered video aria-hidden to keep it out of the
       // accessibility tree. That attribute does not change visual visibility.
       if (node.hidden || node.getAttribute("hidden") !== null) return false;
       const style = typeof getComputedStyle === "function" ? getComputedStyle(node) : node.style;
-      if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse" || style?.opacity === "0") return false;
+      if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse") return false;
+      // The extension itself makes this layer transparent while learning.
+      if (style?.opacity === "0" && !(nativeCaption && node.classList.contains("atvwebplayersdk-captions-overlay") &&
+          document.documentElement.classList.contains("lm-prime-captions"))) return false;
     }
     const rect = element.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
@@ -59,27 +66,103 @@
     return url.pathname + ["gti", "titleId", "asin"].map((key) => `|${key}=${url.searchParams.get(key) || ""}`).join("");
   }
 
-  function checkPlaybackSession() {
-    const scope = playbackScope();
-    if (playback.scope && scope !== playback.scope) {
-      ui.shadow?.reset();
-      playback.timeline.reset();
-      playback.manifest = false;
-      playback.last = playback.ad = playback.pendingTrack = playback.pendingTimeline = null;
-      state.adActive = false;
-      state.lastTickMs = null;
-      liveSample = null;
-      state.token += 1;
-      state.cues = [];
-      state.native = [];
-      state.index = state.activeIndex = -1;
-      state.fullTrack = false;
-      state.episodeTrack = false;
-      state.statusText = "视频已切换，正在读取字幕…";
-      if (ui.panelBody) renderPanel();
-      hideDict();
+  function clearSubtitles(status) {
+    state.token += 1;
+    liveQueue.clear();
+    state.translationTask = null;
+    state.cues = [];
+    state.native = [];
+    state.index = state.activeIndex = -1;
+    state.trackLang = "";
+    state.trackClock = "content";
+    state.fullTrack = state.episodeTrack = state.provisionalTrack = false;
+    state.textTrack = null;
+    state.lastTickMs = null;
+    state.statusText = status;
+    liveSample = null;
+    hideDict();
+    ui.shadow?.reset();
+    if (!ui.panelBody) return;
+    if (ui.shadowOpen) showTranscript();
+    ui.phraseSelection = null;
+    ui.phraseButton.hidden = true;
+    for (const line of [ui.learningLine, ui.nativeLine]) {
+      lmJapaneseClient.invalidate(line);
+      line.replaceChildren();
+      delete line._lmWordsKey;
+      line.classList.add("lm-hidden");
     }
+    renderPanel();
+    ui.panelBody.scrollTop = ui.panelScrollTop = 0;
+    setTranscriptFollow(true);
+    syncAdUi();
+  }
+
+  function resetEpisode(scope) {
+    playback.episode = scope === playback.scope ? playback.episode + 1 : 0;
     playback.scope = scope;
+    playback.staleCaption = state.cues[liveSample?.index]?.text || "";
+    playback.staleUntil = performance.now() + 1500;
+    playback.previousTrack = state.textTrack && { track: state.textTrack.track, first: state.textTrack.first };
+    playback.programme = null;
+    playback.timeline.reset();
+    playback.manifest = false;
+    playback.last = playback.ad = playback.pendingTrack = playback.pendingTimeline = null;
+    state.adActive = state.peeking = false;
+    ui.rateVideo = null;
+    ui.subs?.classList.remove("lm-peek");
+    clearSubtitles("已切换剧集，正在读取本集字幕…");
+    if (playback.episode) {
+      window.postMessage({ source: "linguamate-content", type: "LM_PRIME_SESSION", scope, episode: playback.episode }, "*");
+    }
+    requestTrack();
+  }
+
+  function checkPlaybackSession(video = videoEl(), adIndicator = hasAdIndicator()) {
+    const scope = playbackScope();
+    if (playback.scope && scope !== playback.scope) resetEpisode(scope);
+    playback.scope = scope;
+    if (!video || state.adActive || adIndicator) return;
+
+    // Autoplay can keep the season URL and even reuse the <video>. Controls
+    // disappear while watching, so a missing heading never clears an identity.
+    const player = video.closest("#dv-web-player, .dv-player-fullscreen") || document;
+    const heading = player.querySelector(".atvwebplayersdk-subtitle-text")?.textContent.trim();
+    const title = player.querySelector(".atvwebplayersdk-title-text")?.textContent.trim();
+    const source = video.currentSrc || video.src;
+    const time = video.currentTime;
+    const previous = playback.programme;
+    const replaced = previous && (previous.video !== video || (previous.source && source && previous.source !== source));
+    const nearCredits = previous && previous.time >= previous.duration * 0.8;
+    const restarted = previous && ((previous.time > time + 30 && (time < 30 || nearCredits)) ||
+      (previous.time > 5 && time < 2 && (previous.reloading || nearCredits)));
+    const changedHeading = (heading && previous?.heading && heading !== previous.heading) ||
+      (title && previous?.title && title !== previous.title);
+    const programmeLength = video.duration > 90 || (previous?.duration <= 90 && video.duration > 0);
+    const newMedia = restarted && (replaced || previous.reloading || previous.ended) && programmeLength;
+    if (changedHeading || newMedia) resetEpisode(scope);
+    // Ignore transient loadstart/emptied states, including a seek to zero
+    // before the new source has become available.
+    if (video.seeking || (previous?.source && video.readyState === 0 && !(video.duration > 0))) return;
+    // Prime sometimes leaves the previous episode's heading mounted over
+    // the new video. Ignore it until the actual new caption header arrives.
+    const retiredHeading = newMedia ? previous.heading : playback.programme?.retiredHeading;
+    const retiredTitle = newMedia ? previous.title : playback.programme?.retiredTitle;
+    playback.programme = {
+      video, time, source, ended: video.ended, duration: video.duration,
+      retiredHeading: heading && heading !== retiredHeading ? "" : retiredHeading,
+      retiredTitle: title && title !== retiredTitle ? "" : retiredTitle,
+      title: retiredTitle && title === retiredTitle ? "" : title || playback.programme?.title,
+      heading: retiredHeading && heading === retiredHeading ? "" : heading || playback.programme?.heading
+    };
+  }
+
+  function onMediaBoundary(event) {
+    const previous = playback.programme;
+    if (!previous || previous.video !== event.target || state.adActive || hasAdIndicator()) return;
+    // Some players reuse both the element and its source for autoplay.
+    if (event.type === "ended") previous.ended = true;
+    else previous.reloading = true;
   }
 
   function syncAdUi() {
@@ -131,13 +214,13 @@
   }
 
   function contentTimeMs(video = videoEl()) {
-    checkPlaybackSession();
+    const adIndicator = hasAdIndicator();
+    checkPlaybackSession(video, adIndicator);
     if (!video) return playback.last?.content || 0;
     const raw = Math.max(0, Number(video.currentTime) * 1000 || 0);
     const source = String(video.currentSrc || video.src || "");
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const duration = Number.isFinite(video.duration) ? video.duration * 1000 : playback.last?.duration;
-    const adIndicator = hasAdIndicator();
     if (!state.adActive && !adIndicator && playback.pendingTimeline) installTimeline(playback.pendingTimeline, video);
     const inTimelineAd = playback.timeline.breaks().some((part) => raw >= part.start && raw < part.end);
     const advertised = adIndicator || inTimelineAd;
@@ -172,12 +255,17 @@
         state.lastTickMs = null;
         ui.rateVideo = null;
         playback.ad = null;
+        // The next programme may have started with a pre-roll on the same
+        // page. Retire the old clock before sampling the first resumed frame.
+        checkPlaybackSession(video, false);
         if (playback.pendingTimeline) installTimeline(playback.pendingTimeline, video);
         const pending = playback.pendingTrack;
         playback.pendingTrack = null;
-        const scope = playback.scope;
-        if (pending) queueMicrotask(() => { if (playbackScope() === scope) applyTrack(pending.text, pending.lang, pending.role); });
-        queueMicrotask(() => { if (!state.fullTrack) requestTrack(); });
+        const { scope, episode } = playback;
+        if (pending) queueMicrotask(() => {
+          if (playbackScope() === scope && playback.episode === episode) applyTrack(pending.text, pending.lang, pending.role);
+        });
+        queueMicrotask(() => { if (!state.fullTrack || state.provisionalTrack) requestTrack(); });
       } else {
         syncAdUi();
         return ad.content;
@@ -201,8 +289,11 @@
   function videoEl() {
     const fullscreen = document.fullscreenElement;
     if (fullscreen?.localName === "video") return elementVisible(fullscreen) ? fullscreen : null;
-    const videos = Array.from((fullscreen || document).querySelectorAll("video")).filter(elementVisible);
-    return videos.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || null;
+    const root = fullscreen || document;
+    const videos = Array.from(root.querySelectorAll("video")).filter(video => elementVisible(video));
+    const playing = videos.filter(video => video.closest("#dv-web-player, .dv-player-fullscreen"));
+    const candidates = playing.length ? playing : videos;
+    return candidates.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || null;
   }
 
   function ensureUi() {
@@ -292,13 +383,14 @@
       if (!word) return;
       ev.preventDefault();
       const cue = state.cues[Number(word.closest("[data-index]")?.dataset.index ?? state.index)];
-      saveWord(word.dataset.word, cue?.text, null, word.dataset.lang, japaneseForWord(word));
+      saveWord(word.dataset.word, cue?.text, null, word.dataset.lang, japaneseForWord(word), cue);
     });
     root.addEventListener("contextmenu", (ev) => {
       const word = ev.target.closest(".lm-word");
       if (!word) return;
       ev.preventDefault();
-      saveWord(word.dataset.word, state.cues[state.activeIndex]?.text, null, word.dataset.lang, japaneseForWord(word));
+      const cue = state.cues[state.activeIndex];
+      saveWord(word.dataset.word, cue?.text, null, word.dataset.lang, japaneseForWord(word), cue);
     });
     ui.phraseButton = document.createElement("button");
     ui.phraseButton.type = "button";
@@ -339,7 +431,7 @@
           const video = videoEl();
           const time = subtitleTimeMs(video);
           return {
-            key: playbackScope(), lang: state.trackLang || state.settings.learningLang,
+            key: playback.scope + "|" + playback.episode, lang: state.trackLang || state.settings.learningLang,
             cues: state.cues, translation: index => state.native[index] || "",
             time, video, blocked: state.adActive,
             enabled: state.settings.enabled && state.settings.panelOpen
@@ -516,6 +608,10 @@
     ui.nativeLine.style.fontSize = `${Math.max(14, state.settings.fontSize - 4)}px`;
     contentTimeMs(video);
     if (!state.adActive && video && ui.clockVideo !== video) {
+      for (const name of ["ended", "loadstart"]) {
+        ui.clockVideo?.removeEventListener(name, onMediaBoundary);
+        video.addEventListener(name, onMediaBoundary);
+      }
       ui.clockVideo?.removeEventListener("seeking", resetPlaybackClock);
       ui.clockVideo?.removeEventListener("seeked", resetPlaybackClock);
       video.addEventListener("seeking", resetPlaybackClock);
@@ -541,16 +637,7 @@
     const languageChanged = previous.learningLang !== state.settings.learningLang;
     const translationChanged = previous.nativeLang !== state.settings.nativeLang;
     if (languageChanged) {
-      state.token += 1;
-      state.cues = [];
-      state.native = [];
-      state.index = state.activeIndex = -1;
-      state.trackLang = "";
-      state.fullTrack = false;
-      state.episodeTrack = false;
-      liveSample = null;
-      state.statusText = "语言已切换，正在读取对应字幕…";
-      hideDict();
+      clearSubtitles("语言已切换，正在读取对应字幕…");
       requestTrack();
     } else if (translationChanged) {
       state.token += 1;
@@ -564,7 +651,8 @@
       renderCurrent();
       syncWordMarkers();
     }
-    if (state.settings.enabled && state.cues.length && (translationChanged || (!previous.enabled && state.settings.enabled))) {
+    if (state.settings.enabled && state.settings.showNative && state.cues.length &&
+        (translationChanged || !previous.enabled || !previous.showNative)) {
       state.token += 1;
       translateCues(state.cues, state.token);
     }
@@ -795,7 +883,9 @@
   }
 
   function currentIndex(ms) {
-    if (!state.fullTrack && liveSample && !liveSample.seekUntil && ms >= liveSample.at && ms < liveSample.at + liveLookaheadMs) return liveSample.index;
+    if (!state.fullTrack && liveSample && !liveSample.seekUntil && ms >= liveSample.at && ms < liveSample.at + liveLookaheadMs) {
+      if (liveSample.index >= 0 || navigationIndex(ms) === navigationIndex(liveSample.at)) return liveSample.index;
+    }
     for (let i = navigationIndex(ms); i >= 0; i--) {
       if (ms < state.cues[i].end) return i;
       if (!state.fullTrack) break; // Recorded live intervals do not overlap.
@@ -804,13 +894,7 @@
   }
 
   function navigationIndex(ms) {
-    let low = 0, high = state.cues.length;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (state.cues[mid].start <= ms) low = mid + 1;
-      else high = mid;
-    }
-    return low - 1;
+    return lmPrimeTimeline.navigationIndex(state.cues, ms);
   }
 
   function renderCurrent(video = videoEl(), ms) {
@@ -956,7 +1040,7 @@
     const row = ui.cueRows?.[index];
     if (!row) return;
     let native = row.querySelector(".lm-cue-native");
-    if (!state.native[index]) {
+    if (!state.settings.showNative || !state.native[index]) {
       if (native) { lmJapaneseClient.invalidate(native); native.remove(); }
       return;
     }
@@ -986,7 +1070,7 @@
     const target = subtitleToMedia(ms);
     if (!Number.isFinite(target)) return;
     video.currentTime = Math.max(0, target / 1000 + 0.01);
-    state.lastTickMs = null;
+    resetPlaybackClock();
     if (play) video.play().catch(() => {});
     else video.pause();
     renderCurrent();
@@ -994,15 +1078,17 @@
   }
 
   async function translateCues(cues, token) {
+    if (!state.settings.showNative) return;
     const language = state.settings.nativeLang;
     if (state.translationTask?.token === token && state.translationTask.cues === cues && state.translationTask.language === language) return state.translationTask.promise;
     const job = { cues, token, language, promise: null };
+    liveQueue.clear();
     state.translationTask = job;
     state.native = new Array(cues.length).fill("");
     const size = 30;
     const original = cues.slice();
     const remaining = Array.from({ length: Math.ceil(original.length / size) }, (_, index) => index * size);
-    const current = () => token === state.token && state.cues === cues && state.settings.enabled && language === state.settings.nativeLang;
+    const current = () => token === state.token && state.cues === cues && state.settings.enabled && state.settings.showNative && language === state.settings.nativeLang;
     const worker = async () => {
       while (remaining.length && current()) {
         // Re-evaluate the playback position before every batch so a seek to a
@@ -1011,80 +1097,160 @@
         remaining.sort((a, b) => Math.abs(a - near) - Math.abs(b - near) || b - a);
         const start = remaining.shift();
         const slice = original.slice(start, start + size);
-        const packed = slice.map((cue, index) => `[${start + index}] ${cue.text}`).join("\n");
-        let res;
-        try { res = await send("LM_TRANSLATE", { text: packed, from: state.trackLang || state.settings.learningLang, to: language }); } catch (_) { continue; }
-        if (!current()) return;
-        const translated = res?.ok ? res.result?.text || "" : "";
-        const pattern = /[\[［](\d+)[\]］]\s*([\s\S]*?)(?=\s*[\[［]\d+[\]］]|$)/g;
-        translated.replace(pattern, (_, index, line) => {
-          const target = Number(index);
-          if (target >= start && target < start + slice.length) {
-            const cue = original[target];
-            const row = cues[target] === cue ? target : cues.indexOf(cue);
-            if (row >= 0) {
-              state.native[row] = line.replace(/\s+/g, " ").trim();
-              renderNativeCue(row);
-            }
-          }
-          return "";
-        });
-        renderCurrent();
-        followCurrentCue();
+        await translateBatch(slice, start, token);
       }
     };
     job.promise = Promise.all([worker(), worker()]);
     return job.promise;
   }
 
-  function cuesFromTextTrack(track) {
-    if (!track || !track.cues || !track.cues.length) return [];
-    return Array.from(track.cues).map((cue) => ({
-      start: cue.startTime * 1000,
-      end: cue.endTime * 1000,
-      text: String(cue.text || "").replace(/\n+/g, " ").trim()
-    })).filter((cue) => cue.text && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start)
-      .sort((a, b) => a.start - b.start);
+  async function translateBatch(slice, start, token) {
+    const text = slice.map((cue, index) => `[${start + index}] ${cue.text}`).join("\n");
+    const response = await send("LM_TRANSLATE", { text, from: state.trackLang || state.settings.learningLang, to: state.settings.nativeLang });
+    if (!response.ok || token !== state.token || !state.settings.enabled) return;
+    const translated = response.result?.text || "";
+    const pattern = /[\[［](\d+)[\]］]\s*([\s\S]*?)(?=\s*[\[［]\d+[\]］]|$)/g;
+    for (const [, number, line] of translated.matchAll(pattern)) {
+      const target = Number(number);
+      const cue = slice[target - start];
+      if (!cue) continue;
+      // A rewind can insert earlier lines during this request.
+      const row = state.cues[target] === cue ? target : state.cues.indexOf(cue);
+      if (row < 0) continue;
+      state.native[row] = line.replace(/\s+/g, " ").trim();
+      renderNativeCue(row);
+      if (row === state.activeIndex) renderCurrent();
+    }
+    followCurrentCue();
+  }
+
+  // DOM and growing TextTracks deliver new lines after the initial batch.
+  // Only translate new objects and coalesce rapid subtitle edits.
+  const liveQueue = new Set();
+  let liveWorkers = 0;
+  let liveTimer;
+  function queueLiveTranslation(cue) {
+    if (!state.settings.showNative || !cue || state.native[state.cues.indexOf(cue)]) return;
+    liveQueue.add(cue);
+    if (!liveTimer) liveTimer = setTimeout(() => {
+      liveTimer = null;
+      drainLiveTranslations();
+    }, 100);
+  }
+
+  function drainLiveTranslations() {
+    while (liveQueue.size && liveWorkers < 2) {
+      const slice = [...liveQueue].slice(0, 12);
+      for (const cue of slice) liveQueue.delete(cue);
+      if (!state.settings.enabled || !state.settings.showNative) continue;
+      const pending = slice.filter(cue => state.cues.includes(cue));
+      if (!pending.length) continue;
+      liveWorkers++;
+      translateBatch(pending, state.cues.indexOf(pending[0]), state.token).finally(() => {
+        liveWorkers--;
+        drainLiveTranslations();
+      });
+    }
   }
 
   function syncTextTracks(video = videoEl()) {
-    if (!state.settings.enabled || state.adActive || !video?.textTracks || state.fullTrack) return;
-    const candidates = Array.from(video.textTracks).filter((track) => languageMatches(track.language, state.settings.learningLang));
+    if (!state.settings.enabled || state.adActive || !video?.textTracks || (state.fullTrack && !state.textTrack && !state.provisionalTrack)) return;
+    const candidates = Array.from(video.textTracks).filter(track =>
+      (!track.kind || track.kind === "subtitles" || track.kind === "captions") &&
+      languageMatches(track.language, state.settings.learningLang) && track.cues?.length &&
+      !(track === playback.previousTrack?.track && track.cues[0] === playback.previousTrack.first));
     candidates.sort((a, b) => Number(b.mode === "showing") - Number(a.mode === "showing"));
-    const chosen = candidates.find((track) => cuesFromTextTrack(track).length);
-    if (!chosen) return;
-    const best = cuesFromTextTrack(chosen);
-    state.fullTrack = true;
-    state.trackClock = "media";
-    state.token += 1;
-    state.cues = best;
-    state.trackLang = chosen.language || state.settings.learningLang;
-    state.native = [];
-    renderPanel();
-    renderCurrent();
-    translateCues(best, state.token);
+    const track = candidates[0];
+    if (!track) return;
+    const list = track.cues;
+    const first = list[0], last = list[list.length - 1];
+    const previous = state.textTrack;
+    const same = previous?.track === track;
+    if (same && previous.size === list.length && previous.first === first && previous.last === last &&
+        previous.text === last.text && previous.end === last.endTime) return;
+
+    // Most additions append to a growing track. A sliding window or a seek
+    // can also fill earlier holes, so merge those by timestamp instead.
+    const appended = same && list.length > previous.size && first === previous.first && list[previous.size - 1] === previous.last;
+    const incoming = [];
+    for (let i = appended ? previous.size : 0; i < list.length; i++) {
+      const cue = list[i];
+      const start = cue.startTime * 1000, end = cue.endTime * 1000;
+      const text = String(cue.text || "").replace(/\s+/g, " ").trim();
+      if (text && Number.isFinite(start) && Number.isFinite(end) && end > start) incoming.push({ start, end, text });
+    }
+    if (!incoming.length) return;
+    state.textTrack = { track, first, last, size: list.length, text: last.text, end: last.endTime };
+    if (!same) {
+      state.fullTrack = true;
+      state.episodeTrack = state.provisionalTrack = false;
+      state.trackClock = "media";
+      state.token += 1;
+      liveSample = null;
+      state.cues = incoming.sort((a, b) => a.start - b.start);
+      state.trackLang = track.language;
+      state.native = [];
+      renderPanel();
+      renderCurrent();
+      translateCues(state.cues, state.token);
+      return;
+    }
+    let changedFrom = Infinity;
+    for (const cue of incoming) {
+      let index = navigationIndex(cue.start);
+      const existing = state.cues[index];
+      const replace = existing?.start === cue.start;
+      if (replace && existing.text === cue.text) {
+        existing.end = cue.end;
+        continue;
+      }
+      if (!replace) index++;
+      state.cues.splice(index, Number(replace), cue);
+      state.native.splice(index, Number(replace), "");
+      changedFrom = Math.min(changedFrom, index);
+      queueLiveTranslation(cue);
+    }
+    if (Number.isFinite(changedFrom)) {
+      renderPanel(changedFrom);
+      renderCurrent();
+    }
   }
 
   function scrapeLiveCaption(video = videoEl(), now) {
-    if (!video || video.seeking || !state.settings.enabled || state.fullTrack) return;
+    if (!video || video.seeking || !state.settings.enabled) return;
     now ??= contentTimeMs(video);
-    if (state.adActive) return;
+    if (state.adActive || (state.fullTrack && !state.provisionalTrack)) return;
     state.trackClock = "content";
     const player = video.closest("#dv-web-player, .dv-player-fullscreen") || document;
-    const nodes = player.querySelectorAll(liveSelector);
-    const parts = [];
-    nodes.forEach((node) => {
-      if (node.getClientRects?.().length === 0 || node.closest("#lm-root, .lm-prime-panel, .lm-dict, .lm-toolbar")) return;
+    const container = video.closest(".atvwebplayersdk-player-container") || player;
+    const parts = new Set();
+    let layer;
+    for (const node of container.querySelectorAll(liveSelector)) {
+      if (node.closest("#lm-root, .lm-prime-panel, .lm-dict, .lm-toolbar") || node.parentElement?.closest(liveSelector)) continue;
+      if (!elementVisible(node, true)) continue;
+      const lang = node.getAttribute("lang") || node.closest(".atvwebplayersdk-captions-overlay")?.getAttribute("lang");
+      if (lang && !languageMatches(lang, state.settings.learningLang)) continue;
       const text = (node.innerText || "").replace(/\s+/g, " ").trim();
-      if (text) parts.push(text);
-    });
-    recordLiveCaption(video, now, parts.join(" "));
+      if (!text) continue;
+      const owner = node.closest(".atvwebplayersdk-captions-overlay, .atvwebplayersdk-player-container") || container;
+      if (layer && layer !== owner) continue;
+      layer = owner;
+      parts.add(text);
+    }
+    const text = [...parts].join(" ");
+    if (state.provisionalTrack) {
+      // Standalone subtitle responses may belong to a trailer. A visible
+      // native line has priority until playback resources confirm the track.
+      if (!text || lmPrimeTimeline.sameCaptionText(state.cues[currentIndex(now)]?.text, text)) return;
+      clearSubtitles("正在读取画面字幕…");
+    }
+    recordLiveCaption(video, now, text);
   }
 
   function watchLiveCaptions(video) {
     if (typeof MutationObserver !== "function") return;
     const player = video?.closest("#dv-web-player, .dv-player-fullscreen");
-    const root = state.settings.enabled && !state.fullTrack && player
+    const root = state.settings.enabled && (!state.fullTrack || state.provisionalTrack) && player
       ? player.querySelector(".atvwebplayersdk-player-container") || player.querySelector(".atvwebplayersdk-captions-overlay") : null;
     if (root === ui.liveRoot) return;
     ui.liveObserver?.disconnect();
@@ -1104,55 +1270,28 @@
   }
 
   function recordLiveCaption(video, now, text) {
-    const cues = state.cues;
+    if (playback.staleCaption) {
+      if (performance.now() < playback.staleUntil && lmPrimeTimeline.sameCaptionText(text, playback.staleCaption)) return;
+      playback.staleCaption = "";
+    }
     const last = liveSample;
-    const nearest = navigationIndex(now);
-    const left = cues[nearest];
-    const inside = left?.text === text && now < left.end;
-    // The video clock may finish seeking before Prime replaces the old DOM.
-    if (last?.seekUntil > performance.now() && cues[last.index]?.text === text && !inside) return;
-    // Only consecutive samples can establish that the same line stayed on screen.
-    const previous = last && !last.seekUntil && now >= last.at && now - last.at <= 1500 ? cues[last.index] : null;
-    if (previous && previous.text !== text && now > previous.start) {
-      previous.end = Math.min(now, cues[last.index + 1]?.start ?? Infinity);
+    if (last?.seekUntil) {
+      // Prime can leave the previous frame on screen while a seek settles.
+      // Keep the row already recorded here until the native line catches up.
+      const cached = state.cues[navigationIndex(now)];
+      const inside = cached && now < cached.end;
+      const oldFrame = text && lmPrimeTimeline.sameCaptionText(state.cues[last.index]?.text, text);
+      if ((oldFrame || !text) && (inside || performance.now() < last.seekUntil) &&
+          !(inside && lmPrimeTimeline.sameCaptionText(cached.text, text))) return;
     }
-    let index = -1;
-    let changed = false;
-    if (text) {
-      index = nearest;
-      if (previous?.text === text) {
-        index = last.index;
-        // Replaying a previously skipped interval can connect two observations
-        // of the same line. Only join them once playback actually reaches both.
-        const next = cues[index + 1];
-        if (next?.text === text && next.start <= now) {
-          previous.end = Math.max(previous.end, next.end);
-          cues.splice(index + 1, 1);
-          const [translation] = state.native.splice(index + 1, 1);
-          if (!state.native[index] && translation) state.native[index] = translation;
-          changed = true;
-        }
-      } else if (!inside) {
-        const right = cues[index + 1];
-        const replace = left?.start === now;
-        if (!replace && right?.text === text && right.start - now <= liveLookaheadMs) {
-          right.start = now;
-          index++;
-        } else {
-          if (!replace) index++;
-          cues.splice(index, Number(replace), { start: now, end: now + liveLookaheadMs, text });
-          state.native.splice(index, Number(replace), "");
-        }
-        const prior = cues[index - 1];
-        if (prior) prior.end = Math.min(prior.end, now);
-        changed = true;
-      }
-      const cue = cues[index];
-      cue.end = Math.min(Math.max(cue.end, now + liveLookaheadMs), cues[index + 1]?.start ?? Infinity);
+    liveSample = lmPrimeTimeline.recordLiveCaption(state.cues, state.native,
+      last?.seekUntil ? null : last, now, text, liveLookaheadMs);
+    const { index, changed } = liveSample;
+    if (changed) {
+      renderPanel(index);
+      queueLiveTranslation(state.cues[index]);
     }
-    liveSample = { at: now, index };
-    if (changed) renderPanel(index);
-    if (changed || index !== last?.index) renderCurrent(video, now);
+    if (changed || index !== last?.index || last?.seekUntil) renderCurrent(video, now);
   }
 
   function languageMatches(actual, expected) {
@@ -1162,6 +1301,8 @@
   function applyTrack(text, language = "", role = "") {
     contentTimeMs();
     if (!state.settings.enabled || state.adActive) return;
+    if (state.episodeTrack && role) return;
+    if (role === "unknown" && state.cues.length) return;
     let parsed;
     try {
       parsed = parseTrack(text);
@@ -1171,6 +1312,7 @@
       return;
     }
     const lang = parsed.lang || language;
+    if (role === "unknown" && !lang) return;
     if (lang && !languageMatches(lang, state.settings.learningLang)) return;
     if (!parsed.cues.length) {
       if (!state.cues.length) {
@@ -1178,6 +1320,14 @@
         renderPanel();
       }
       return;
+    }
+    // A preloaded next episode can arrive while watching the current one.
+    // Check multiple live timestamps before replacing a running transcript.
+    if (!state.fullTrack && state.cues.length >= 3 && role === "content") {
+      const recent = state.cues.slice(-6);
+      if (!recent.some(sample => parsed.cues.some(cue =>
+        cue.start <= sample.end + 1000 && cue.end >= sample.start - 1000 &&
+        lmPrimeTimeline.sameCaptionText(cue.text, sample.text)))) return;
     }
     // The player fetch observer and an explicit pull can deliver the same
     // track. Keep already translated text and hovered native-word anchors.
@@ -1188,12 +1338,16 @@
         })) {
       if (role === "content") {
         state.episodeTrack = true;
+        state.provisionalTrack = false;
         if (ui.archiveButton) syncArchiveButton();
       }
       return;
     }
     state.fullTrack = true;
+    state.textTrack = null;
+    liveSample = null;
     state.episodeTrack = role === "content";
+    state.provisionalTrack = role === "unknown";
     state.trackClock = "content";
     state.token += 1;
     state.cues = parsed.cues;
@@ -1341,7 +1495,7 @@
         ...(persistentJapanese ? { japanese: persistentJapanese } : {}),
         videoTitle: document.title,
         videoUrl: location.href,
-        time: contentTimeMs() / 1000
+        time: cueTimeSeconds(cue)
       }),
       onChange: ({ saved, item }) => {
         state.vocab = state.vocab.filter((row) => row.id !== item?.id);
@@ -1457,8 +1611,14 @@
     if (dictOpen() && !ui.dict.contains(ev.target) && !ui.phraseButton?.contains(ev.target)) hideDict();
   }
 
-  async function saveWord(word, context, lookup, lang = state.trackLang || state.settings.learningLang, japaneseHint) {
+  function cueTimeSeconds(cue) {
+    if (!cue) return contentTimeMs() / 1000;
+    return (state.trackClock === "media" ? playback.timeline.toContent(cue.start) : cue.start) / 1000;
+  }
+
+  async function saveWord(word, context, lookup, lang = state.trackLang || state.settings.learningLang, japaneseHint, cue) {
     if (languageMatches(lang, "ja")) lang = "ja";
+    const occurrence = { videoTitle: document.title, videoUrl: location.href, time: cueTimeSeconds(cue) };
     lmNotify("正在加入生词本…", "pending");
     const data = lookup || (await send("LM_LOOKUP", {
       word,
@@ -1478,9 +1638,7 @@
         nativeLang: state.settings.nativeLang,
         context: context || "",
         ...(japanese ? { japanese } : {}),
-        videoTitle: document.title,
-        videoUrl: location.href,
-        time: contentTimeMs() / 1000
+        ...occurrence
       }
     });
     if (saved.ok && saved.item) {
@@ -1529,10 +1687,11 @@
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("keyup", onKeyUp, true);
 
-  function resetPlaybackClock() {
+  function resetPlaybackClock(event) {
     state.lastTickMs = null;
     if (liveSample) liveSample.seekUntil = performance.now() + liveLookaheadMs;
     if (playback.ad) playback.ad.continuous = false;
+    if (event?.type === "seeked" && state.settings.enabled && !state.adActive) renderCurrent(event.target);
   }
 
   function onTick(video = videoEl(), ms, wasAd = state.adActive) {
@@ -1554,7 +1713,7 @@
     const msg = event.data;
     if (!msg || msg.source !== "linguamate-prime") return;
     checkPlaybackSession();
-    if (msg.scope && msg.scope !== playback.scope) return;
+    if ((msg.scope && msg.scope !== playback.scope) || (msg.episode ?? 0) !== playback.episode) return;
     if (msg.type === "LM_PRIME_MPD" && msg.role === "content" && typeof msg.text === "string" && msg.text.length <= 5000000) {
       // Page Trusted Types may prohibit DOMParser in MAIN world. Parse the
       // observed XML in the extension's isolated world using the same parser.
@@ -1568,7 +1727,9 @@
       mount();
       contentTimeMs();
       if (state.adActive) {
-        if (msg.role === "content" && !state.fullTrack) playback.pendingTrack = { text: msg.text, lang: msg.lang };
+        if (msg.role === "content" && (!state.fullTrack || state.provisionalTrack)) {
+          playback.pendingTrack = { text: msg.text, lang: msg.lang, role: msg.role };
+        }
         return;
       }
       applyTrack(msg.text, msg.lang, msg.role);
@@ -1600,7 +1761,7 @@
     requestTrack();
     setInterval(mount, 1000);
     setInterval(() => {
-      if (!state.fullTrack) requestTrack();
+      if (!state.fullTrack || state.provisionalTrack) requestTrack();
     }, 3000);
     window.addEventListener("scroll", event => {
       if (!ui.panel?.contains(event.target) && !ui.dict?.contains(event.target)) placeOverlay();

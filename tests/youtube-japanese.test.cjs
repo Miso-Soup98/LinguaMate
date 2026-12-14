@@ -231,6 +231,23 @@ test("YouTube Japanese subtitle, lookup, identity, selection, statistics and set
       fixtureCheck('Original caption remains until the next source timestamp',lmJapaneseUi.textWithoutReading(y.ui.learningLine)==='最初の字幕です。');
       v.currentTime=4;v.dispatchEvent(new Event('timeupdate'));await settleFixture();
       fixtureCheck('Caption switches on video timeupdate without waiting for translation or merged paragraphs',lmJapaneseUi.textWithoutReading(y.ui.learningLine)==='次の字幕です。'&&y.ui.panelBody.querySelector('.lm-cue.active').dataset.index==='1');
+      await y.showDict(y.ui.panelBody.querySelector('[data-index="0"] .lm-word'));await settleFixture();
+      fixtureCheck('Looking up a different row leaves replay on the playing cue',y.state.index===1);
+      y.hideDict();
+      const player=v.closest('.html5-video-player');
+      player.classList.add('ad-showing');
+      v.currentTime=.5;y.onTick();
+      fixtureCheck('Ad clock cannot highlight programme rows or replace the replay position',y.state.index===1&&y.state.activeIndex===-1&&!y.ui.panelBody.querySelector('.lm-cue.active')&&y.ui.learningLine.classList.contains('lm-hidden'));
+      y.ui.panelBody.querySelector('.lm-cue-time').click();
+      fixtureCheck('Transcript clicks cannot seek the ad clock',v.currentTime===.5&&y.state.lastTickMs===null);
+      player.classList.remove('ad-showing');
+      v.currentTime=4.5;y.onTick();
+      fixtureCheck('Programme captions resume after an ad',y.state.activeIndex===1&&y.ui.panelBody.querySelector('.lm-cue.active').dataset.index==='1');
+      y.state.cues=[{start:0,end:1000,text:'甲'},{start:3000,end:4000,text:'乙'}];
+      y.renderTranscript();v.currentTime=5;y.onTick();
+      fixtureCheck('A silent gap keeps the most recent replay target',y.state.index===1&&y.state.activeIndex===-1);
+      v.currentTime=2;v.dispatchEvent(new Event('seeked'));
+      fixtureCheck('Rewinding between two gaps updates navigation without reviving old text',y.state.index===0&&y.state.activeIndex===-1&&y.ui.learningLine.classList.contains('lm-hidden'));
       const trackRequests=[];let missingTranslationTrack=false, changedSource=false, sourceAnchorBeforeTranslation;
       window.addEventListener('message',event=>{
         const message=event.data;if(message?.source!=='linguamate-content')return;
@@ -259,6 +276,12 @@ test("YouTube Japanese subtitle, lookup, identity, selection, statistics and set
       changedSource=true;
       await y.loadCaptions(true);await settleFixture();
       fixtureCheck('A missing timed track for new source cues falls back to sentence translation',y.state.nativeTrackLoading===false&&y.state.nativeCues[0].text==='整句译文：新しい字幕です。'&&fixtureMessages.filter(m=>m.type==='LM_TRANSLATE').length>translationCount);
+      y.state.settings.learningLang='en';
+      await y.loadCaptions(true);await settleFixture();
+      fixtureCheck('A Japanese-only track keeps Japanese lookup and tokenization under an English preference',
+        y.ui.learningLine.querySelector('.lm-word').dataset.lang==='ja'&&
+        y.ui.panelBody.querySelector('.lm-cue-learning .lm-word').dataset.lang==='ja'&&
+        y.ui.panelBody.querySelector('.lm-caption-notice').textContent.includes('当前使用日语字幕')&&y.state.settings.learningLang==='en');
     `;
     const finish = `(async()=>{try{${checks}\n document.title='LM_JA_YT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:true,checks:fixtureChecks}))));}catch(error){document.title='LM_JA_YT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:false,error:error.stack,checks:fixtureChecks}))));}})();`;
     const scripts = [bridge, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session"].map((name) => source(`src/shared/${name}.js`)), content, finish];

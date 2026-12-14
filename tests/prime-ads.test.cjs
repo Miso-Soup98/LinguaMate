@@ -184,6 +184,7 @@ test("a programme track arriving during a pre-roll is queued and restored when t
   assert.equal(h.prime.state.cues.length, 0);
   h.advance(30000); at(h, 30); finish(h, marker); await h.flush();
   assert.equal(h.prime.state.cues[0].text, "Programme subtitle");
+  assert.equal(h.prime.state.episodeTrack, true);
   assert.equal(h.prime.state.activeIndex, 0);
 });
 
@@ -214,7 +215,7 @@ test("saved vocabulary uses programme time and SPA episode changes discard the e
   assert.equal(h.vocab[0].time, 20);
   const oldScope = h.prime.playback.scope;
   h.prime.ui.clockVideo.ownerDocument.title = "Next episode";
-  // URL is the only programme identity; title text and signed media URLs are not.
+  // A route change must work even when player headings are unavailable.
   h.prime.playback.scope = "/old-episode|gti=|titleId=|asin=";
   h.prime.checkPlaybackSession();
   assert.equal(h.prime.state.cues.length, 0);

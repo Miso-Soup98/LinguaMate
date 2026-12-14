@@ -59,5 +59,91 @@
     };
   }
 
-  globalThis.lmPrimeTimeline = { create };
+  function navigationIndex(cues, ms) {
+    let low = 0, high = cues.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (cues[mid].start <= ms) low = mid + 1;
+      else high = mid;
+    }
+    return low - 1;
+  }
+
+  // A poll estimates the end of a line. A transition (including silence)
+  // confirms it. Replaying the line must not extend it into a known gap.
+  const confirmedEnds = new WeakSet();
+
+  // Prime can wrap Japanese dialogue at a different character in fullscreen.
+  // Keep the original text for display and preserve word boundaries in English.
+  const wrapSpace = /([\p{Script=Han}\u3001-\u30ff])\s+(?=[\p{Script=Han}\u3001-\u30ff])/gu;
+  function sameCaptionText(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.replace(wrapSpace, "$1") === b.replace(wrapSpace, "$1");
+  }
+
+  function recordLiveCaption(cues, translations, last, now, text, lookaheadMs) {
+    const continuous = last && now >= last.at && now - last.at <= 1500;
+    const previous = continuous ? cues[last.index] : null;
+    const continuing = sameCaptionText(previous?.text, text);
+    if (previous && !continuing && now > previous.start && !confirmedEnds.has(previous)) {
+      previous.end = Math.min(now, cues[last.index + 1]?.start ?? Infinity);
+      confirmedEnds.add(previous);
+    }
+    if (!text) return { at: now, index: -1, changed: false };
+
+    let index = navigationIndex(cues, now);
+    const left = cues[index];
+    const right = cues[index + 1];
+    // A seek near an estimated end can land just beyond the last poll.
+    const nearTail = !continuous && left && !confirmedEnds.has(left) && now - left.end <= lookaheadMs;
+    const matchesLeft = previous === left ? continuing : sameCaptionText(left?.text, text);
+    const reuse = matchesLeft && (now < left.end || nearTail);
+    const nearNext = right && right.start - now <= lookaheadMs && sameCaptionText(right.text, text);
+    const reachedRepeat = nearNext && confirmedEnds.has(previous) && now >= previous.end;
+    // A short cue can arrive one poll late on replay. Only match the known
+    // immediate successor in playback order, never a distant repeated phrase.
+    if (!reuse && !continuing && !nearNext && previous && index > last.index + 1) {
+      const next = cues[last.index + 1];
+      if (now - next.start <= lookaheadMs && sameCaptionText(next.text, text)) {
+        return { at: now, index: last.index + 1, changed: false };
+      }
+    }
+    let changed = false;
+    if (continuing && index === last.index + 1 && matchesLeft && !confirmedEnds.has(previous)) {
+      // Playback bridged a hole in a partially watched line. Keep the original
+      // later object so its outstanding translation can still find the row.
+      left.start = previous.start;
+      index = last.index;
+      cues.splice(index, 1);
+      const [priorTranslation] = translations.splice(index, 1);
+      if (!translations[index] && priorTranslation) translations[index] = priorTranslation;
+      changed = true;
+    } else if (!reuse && continuing && !reachedRepeat) {
+      index = last.index;
+    } else if (!reuse) {
+      const replace = left?.start === now;
+      if (!replace) index++;
+      if (nearNext) {
+        if (replace) {
+          cues.splice(index, 1);
+          translations.splice(index, 1);
+        }
+        right.start = now;
+      } else {
+        cues.splice(index, Number(replace), { start: now, end: now + lookaheadMs, text });
+        translations.splice(index, Number(replace), "");
+      }
+      const prior = cues[index - 1];
+      if (prior) prior.end = Math.min(prior.end, now);
+      changed = true;
+    }
+    const cue = cues[index];
+    if (!confirmedEnds.has(cue)) {
+      cue.end = Math.min(Math.max(cue.end, now + lookaheadMs), cues[index + 1]?.start ?? Infinity);
+    }
+    return { at: now, index, changed };
+  }
+
+  globalThis.lmPrimeTimeline = { create, navigationIndex, recordLiveCaption, sameCaptionText };
 })();

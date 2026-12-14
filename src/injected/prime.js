@@ -16,6 +16,7 @@ function linguaMateInstallPrimeHook() {
   let sessionHref = "";
   let sessionScope = "";
   let sessionGeneration = 0;
+  let episode = 0;
   const trackTexts = new Map();
   const trackLoads = new Map();
 
@@ -24,22 +25,25 @@ function linguaMateInstallPrimeHook() {
     return url.pathname + ["gti", "titleId", "asin"].map((key) => `|${key}=${url.searchParams.get(key) || ""}`).join("");
   }
 
+  function resetSession(scope, nextEpisode) {
+    sessionScope = scope;
+    episode = nextEpisode;
+    sessionGeneration += 1;
+    availableTracks = [];
+    pendingTracks = [];
+    lastManifestMessage = null;
+    trackLanguages.clear();
+    playbackUrl = envelope = "";
+    pulling = null;
+    trackTexts.clear();
+    trackLoads.clear();
+  }
+
   function syncSession() {
     if (location.href === sessionHref) return;
     sessionHref = location.href;
     const scope = playbackScope();
-    if (scope !== sessionScope) {
-      sessionScope = scope;
-      sessionGeneration += 1;
-      availableTracks = [];
-      pendingTracks = [];
-      lastManifestMessage = null;
-      trackLanguages.clear();
-      playbackUrl = envelope = "";
-      pulling = null;
-      trackTexts.clear();
-      trackLoads.clear();
-    }
+    if (scope !== sessionScope) resetSession(scope, 0);
   }
 
   function requestSession(checkAd = true) {
@@ -94,6 +98,7 @@ function linguaMateInstallPrimeHook() {
     if (!message && !parsed) return;
     if (!message) message = { source: "linguamate-prime", type: "LM_PRIME_TIMELINE", role: "content", scope: session.scope, duration: parsed.duration, end: parsed.duration, breaks: parsed.breaks, url: String(url || "") };
     if (!isCurrentSession(session)) return;
+    message.episode = episode;
     // MAIN starts before the content listener. Replay on its first pull, while
     // retaining an existing programme message throughout later ad playback.
     if (!lastManifestMessage || !adActive) lastManifestMessage = message;
@@ -126,26 +131,30 @@ function linguaMateInstallPrimeHook() {
     if (body.length < 20) return;
     const lower = body.slice(0, 80).toLowerCase();
     if (lower.startsWith("<tt") || lower.startsWith("<?xml") || lower.startsWith("webvtt") || body.indexOf("<tt") !== -1) {
-      window.postMessage({ source: "linguamate-prime", type: "LM_TRACK", lang, role, scope: session.scope, url: String(url || ""), text: body.slice(0, 2000000) }, "*");
+      window.postMessage({ source: "linguamate-prime", type: "LM_TRACK", lang, role, scope: session.scope, episode, url: String(url || ""), text: body.slice(0, 2000000) }, "*");
     }
   }
 
-  function collectTracks(node, found, depth) {
+  function collectTracks(node, found, depth, subtitleList = false) {
     if (!node || depth > 10) return;
     if (Array.isArray(node)) {
-      node.forEach((item) => collectTracks(item, found, depth + 1));
+      node.forEach((item) => collectTracks(item, found, depth + 1, subtitleList));
       return;
     }
     if (typeof node !== "object") return;
     const url = node.url || node.URL || node.uri || node.href || node.ttmlUrl || node.dfxpUrl;
-    if (typeof url === "string" && /^https?:\/\//.test(url)) {
+    if (node.forced === true || node.isForced === true || /forced|trailer|preview|advert/i.test([node.type, node.subtype, node.trackType, node.displayName].join(" "))) return;
+    if (typeof url === "string" && /^https?:\/\//.test(url) &&
+        (subtitleList || node.ttmlUrl || node.dfxpUrl || /\.(?:ttml|dfxp|vtt)(?:[?#]|$)/i.test(url))) {
       found.push({
         url,
         lang: String(node.languageCode || node.language || node.locale || "")
       });
     }
     Object.keys(node).forEach((key) => {
-      if (/subtitle|caption|timedtext|ttml|dfxp/i.test(key) || depth < 4) collectTracks(node[key], found, depth + 1);
+      if (/forced|trailer|preview|advert|^ads?$/i.test(key)) return;
+      const inList = subtitleList || /subtitle|caption|timedtext|ttml|dfxp/i.test(key);
+      if (inList || depth < 4) collectTracks(node[key], found, depth + 1, inList);
     });
   }
 
@@ -254,7 +263,7 @@ function linguaMateInstallPrimeHook() {
       publishTimeline(url, body, session);
       return;
     }
-    if (body.trim().startsWith("<") || body.trim().startsWith("WEBVTT") || type.indexOf("ttml") !== -1 || type.indexOf("xml") !== -1) {
+    if (!session.adAtRequest && !adIndicatorVisible() && (body.trim().startsWith("<") || body.trim().startsWith("WEBVTT") || type.indexOf("ttml") !== -1 || type.indexOf("xml") !== -1)) {
       publish(url, body, undefined, "unknown", session);
     }
     if (isPlaybackUrl(url) || body.indexOf("subtitleUrls") !== -1 || body.indexOf("timedTextUrls") !== -1) {
@@ -355,7 +364,15 @@ function linguaMateInstallPrimeHook() {
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;
     const msg = event.data;
-    if (!msg || msg.source !== "linguamate-content" || msg.type !== "LM_PRIME_PULL") return;
+    if (!msg || msg.source !== "linguamate-content") return;
+    if (msg.type === "LM_PRIME_SESSION") {
+      syncSession();
+      if (msg.scope === sessionScope && Number.isSafeInteger(msg.episode) && msg.episode > episode) {
+        resetSession(sessionScope, msg.episode);
+      }
+      return;
+    }
+    if (msg.type !== "LM_PRIME_PULL") return;
     const session = requestSession();
     if (msg.lang) preferredLang = String(msg.lang);
     if (lastManifestMessage) window.postMessage(lastManifestMessage, "*");

@@ -20,11 +20,13 @@ function harness() {
     if (type === 'LM_FETCH_TRACK') return { text: trackText(data.tlang ? '译文' : 'first caption') };
   };
   const window = { addEventListener(type, callback) { listeners.set(type, callback); } };
+  const rootClasses = new Set();
+  const classList = { toggle(name, on) { if (on) rootClasses.add(name); else rootClasses.delete(name); } };
   const context = vm.createContext({ URL, location, window,
-    document: { title: 'Fixture - YouTube', readyState: 'loading', addEventListener() {} },
+    document: { title: 'Fixture - YouTube', readyState: 'loading', addEventListener() {}, documentElement: { classList } },
     chrome: { storage: { onChanged: { addListener() {} } } }, setInterval() {},
     setTimeout(callback) { const id = ++serial; timers.set(id, callback); return id; }, clearTimeout(id) { timers.delete(id); },
-    lmMergeSettings: () => ({ enabled: true, showNative: true, learningLang: 'ja', nativeLang: 'zh-CN' }),
+    lmMergeSettings: () => ({ enabled: true, showNative: true, hideYoutubeCaptions: true, learningLang: 'ja', nativeLang: 'zh-CN' }),
     lmYtCode: lang => lang === 'zh-CN' ? 'zh-Hans' : lang,
     fixturePage: async (...args) => { requests.push({ type: args[0], data: args[1] }); return handler(...args); },
     counts
@@ -41,15 +43,39 @@ function harness() {
     queueTranslation = index => { counts.queued.push(index); };
     mountUi = () => {};
     hasBooted = true;
-    globalThis.fixture = { state, loadCaptions, retryCaptions, captionCache };
+    globalThis.fixture = { state, loadCaptions, retryCaptions, captionCache, onTick };
   `;
   vm.runInContext(source.replace('  else boot();', `  else boot();\n${expose}`), context);
-  return { ...context.fixture, requests, counts, location, timers,
+  return { ...context.fixture, requests, counts, location, timers, rootClasses,
     handler(value) { handler = value; },
     signal(type, videoId) { listeners.get('message')({ source: window, data: { source: 'linguamate-page', type, videoId } }); },
     runTimers() { const pending = [...timers.values()]; timers.clear(); pending.forEach(callback => callback()); }
   };
 }
+
+test('the playback clock recovers missed SPA navigation and releases native captions until the new source is ready', async () => {
+  const h = harness();
+  const hidesNative = () => h.rootClasses.has('lm-hide-yt-captions');
+  await h.loadCaptions();
+  assert.ok(hidesNative());
+  h.location.href = 'https://www.youtube.com/watch?v=beta';
+  h.handler(async () => null);
+  h.onTick();
+  assert.equal(h.state.videoId, 'beta');
+  assert.equal(h.state.cues.length, 0);
+  assert.equal(hidesNative(), false);
+  await settle();
+  assert.equal(h.state.status, 'error');
+  assert.equal(hidesNative(), false, 'failed reading leaves CC available');
+  h.location.href = 'https://www.youtube.com/watch?v=alpha';
+  h.onTick(); await settle();
+  assert.equal(h.state.cues[0].text, 'first caption');
+  assert.ok(hidesNative(), 'cached captions are immediately ready');
+  h.location.href = 'https://www.youtube.com/';
+  h.onTick();
+  assert.equal(h.state.cues.length, 0);
+  assert.equal(hidesNative(), false);
+});
 
 test('duplicate navigation and CC signals share one load and translation completion preserves source render', async () => {
   const h = harness(), original = deferred(), translated = deferred();

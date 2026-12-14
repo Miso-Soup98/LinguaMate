@@ -7,6 +7,18 @@ const { primeHarness } = require('./prime-harness.cjs');
 
 const track = 'WEBVTT\nLanguage: en\n\n00:00.000 --> 00:04.000\nFirst sentence\n\n00:04.000 --> 00:08.000\nSecond sentence';
 
+test('unknown subtitles and prefetched scenes cannot displace an established Prime track', () => {
+  const h = primeHarness();
+  h.prime.applyTrack(track.replace("Language: en", ""), "", "unknown");
+  assert.equal(h.prime.state.cues.length, 0);
+  h.prime.applyTrack(track, "en", "content");
+  const original = h.prime.state.cues;
+  h.prime.applyTrack(track.replace("First", "Preview"), "en", "unknown");
+  h.prime.applyTrack(track.replace("First", "Upcoming"), "en", "content");
+  assert.equal(h.prime.state.cues, original);
+  assert.equal(h.prime.state.episodeTrack, true);
+});
+
 test('duplicate Prime tracks retain translated rows and do not restart translation', async () => {
   const h = primeHarness({ deferredTranslation: true });
   h.prime.applyTrack(track, 'en');
@@ -69,16 +81,17 @@ function hookHarness(fetch) {
   const timers = new Map(), requests = [], posts = [];
   const location = {href:'https://www.primevideo.com/detail/one'};
   class XHR { open() {} send() {} }
-  const window = {fetch:(url, options) => { requests.push({url,options}); return fetch(url,options); }, postMessage:message=>posts.push(message), addEventListener() {}};
+  const window = {fetch:(url, options) => { requests.push({url,options}); return fetch(url,options); }, postMessage:message=>posts.push(message), addEventListener(type, listener) { if (type === "message") this.onMessage = listener; }};
   const scope = vm.createContext({window, location, URL, AbortController, XMLHttpRequest:XHR,
     document:{querySelectorAll:()=>[]},
     setTimeout:(fn,delay)=>{const id=++next;timers.set(id,{fn,at:now+delay});return id;},
     clearTimeout:id=>timers.delete(id)
   });
   const source = fs.readFileSync(path.resolve(__dirname,'../src/injected/prime.js'),'utf8').replace(/\r\n/g,'\n')
-    .replace('\n}\n\n// The manifest', '\n globalThis.hook={loadTrackList,pullTracks,requestSession,rememberEnvelope};\n}\n\n// The manifest');
+    .replace('\n}\n\n// The manifest', '\n globalThis.hook={loadTrackList,pullTracks,requestSession,rememberEnvelope,harvestJson};\n}\n\n// The manifest');
   vm.runInContext(source, scope);
   return {hook:scope.hook,requests,posts,location,
+    message(data) { window.onMessage({source:window, data:{source:"linguamate-content", ...data}}); },
     advance(ms){now+=ms;for(const[id,timer]of [...timers])if(timer.at<=now){timers.delete(id);timer.fn();}},
     async flush(){for(let i=0;i<30;i++)await Promise.resolve();}
   };
@@ -127,6 +140,39 @@ test('Prime hook scopes cached text to the programme and rejects late old respon
   assert.equal(h.requests.length,2);
   assert.equal(h.posts.length,1);
   assert.match(h.posts[0].scope,/detail\/two/);
+});
+
+test('same URL autoplay invalidates old track requests and cached episode resources in MAIN', async () => {
+  const releases = [];
+  const h = hookHarness(() => new Promise(resolve => releases.push(resolve)));
+  const session = h.hook.requestSession();
+  const old = h.hook.harvestJson(JSON.stringify({subtitleUrls:tracks}), session);
+  h.message({type:"LM_PRIME_SESSION", scope:session.scope, episode:1});
+  h.message({type:"LM_PRIME_PULL", lang:"en"});
+  releases[0](response(subtitle));
+  await old;
+  assert.equal(h.posts.length, 0);
+  const current = h.hook.harvestJson(JSON.stringify({subtitleUrls:tracks}), h.hook.requestSession());
+  releases[1](response(subtitle.replace("Programme", "Next")));
+  await current;
+  assert.equal(h.posts.length, 1);
+  assert.equal(h.posts[0].episode, 1);
+  assert.match(h.posts[0].text, /Next subtitles/);
+  h.message({type:"LM_PRIME_SESSION", scope:session.scope, episode:2});
+  h.message({type:"LM_PRIME_PULL", lang:"en"});
+  await h.flush();
+  assert.equal(h.posts.length, 1, "no replay of the old cached subtitles");
+});
+
+test('Prime only pulls programme subtitles from a mixed resource response', async () => {
+  const h = hookHarness(async () => response(subtitle));
+  const other = { languageCode:"en", url:"https://video.example/non-programme.ttml" };
+  await h.hook.harvestJson(JSON.stringify({
+    audioTracks:[{languageCode:"en",url:"https://video.example/audio.mp4"}],
+    trailer:{subtitleUrls:[other]}, forcedNarratives:[other],
+    timedTextUrls:{subtitleUrls:[{...other, type:"ForcedNarrative"}, ...tracks]}
+  }), h.hook.requestSession());
+  assert.deepEqual(h.requests.map(entry => entry.url), [tracks[0].url]);
 });
 
 test('a hung playback-resource pull can be retried after its deadline', async () => {

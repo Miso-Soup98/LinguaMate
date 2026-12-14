@@ -542,6 +542,189 @@ function livePlayback(options) {
   } };
 }
 
+test("same-page autoplay starts a clean episode even with hidden controls and a reused player", async () => {
+  const h = livePlayback({ deferredTranslation: true });
+  const { state, ui, playback } = h.prime;
+  h.sample(3512, "Old episode");
+  h.advance(150);
+  assert.equal(h.pendingTranslations.length, 1);
+  h.prime.setTranscriptFollow(false);
+  playback.timeline.addBreak(12000, 94000);
+  h.video.currentSrc = "blob:episode-two";
+  assert.equal(h.sample(0.5, "Old episode"), "");
+  assert.equal(ui.learningLine.textContent, "");
+  assert.equal(ui.cueRows.length, 0);
+  assert.equal(ui.archiveButton.disabled, true);
+  assert.equal(state.followTranscript, true);
+  assert.equal(playback.timeline.breaks().length, 0);
+  assert.ok(h.postedMessages.some(({message}) => message.type === "LM_PRIME_SESSION" && message.episode === 1));
+  assert.equal(h.sample(1, "Next episode"), "Next episode");
+  h.pendingTranslations[0].callback({ ok: true, result: { text: "[0] 旧译文" } });
+  await h.flush();
+  assert.equal(state.native[0], "");
+  const post = data => h.window.emit("message", { source: h.window, data: {source: "linguamate-prime", scope: playback.scope, ...data} });
+  const track = { type: "LM_TRACK", lang: "en", role: "content", text: "WEBVTT\n\n00:00.000 --> 00:05.000\nOld programme" };
+  post(track);
+  post({ type: "LM_PRIME_TIMELINE", breaks: [{start: 0, end: 5000}], episode: 0 });
+  assert.equal(state.cues[0].text, "Next episode");
+  assert.equal(playback.timeline.breaks().length, 0);
+  post({ ...track, episode: 1, text: track.text.replace("Old programme", "New programme") });
+  assert.equal(state.cues[0].text, "New programme");
+  assert.equal(state.episodeTrack, true);
+});
+
+test("a new player heading resets reused media, but hiding controls, a seek and a stream refresh preserve the episode", () => {
+  const h = livePlayback();
+  const heading = h.document.createElement("div");
+  heading.className = "atvwebplayersdk-subtitle-text";
+  heading.textContent = "E11";
+  h.document.documentElement.append(heading);
+  h.sample(240, "Episode eleven");
+  heading.remove();
+  h.video.currentSrc = "blob:refreshed";
+  h.sample(241, "Episode eleven");
+  h.video.emit("seeking");
+  h.video.currentTime = 0;
+  h.video.emit("seeked");
+  assert.equal(h.prime.state.cues.length, 1);
+  h.document.documentElement.append(heading);
+  h.prime.onTick();
+  assert.equal(h.prime.state.cues[0].text, "Episode eleven");
+  heading.textContent = "E12";
+  h.prime.onTick();
+  assert.equal(h.prime.state.cues.length, 0);
+  assert.equal(h.prime.ui.panelBody.scrollTop, 0);
+  assert.equal(h.sample(0.3, "Episode twelve"), "Episode twelve");
+  assert.equal(h.prime.state.cues.length, 1);
+});
+
+test("autoplay after a long opening ad also drops the previous episode", () => {
+  const h = livePlayback();
+  h.sample(3500, "Old credits");
+  h.video.currentSrc = "blob:episode-two";
+  const marker = h.document.createElement("span");
+  marker.className = "atvwebplayersdk-ad-timer";
+  marker.textContent = "1:30";
+  h.document.documentElement.append(marker);
+  h.sample(0, "Advertisement");
+  marker.remove();
+  h.sample(90, "");
+  h.advance(450);
+  assert.equal(h.sample(90.45, "Next opening"), "Next opening");
+  h.sample(91, "Next opening");
+  assert.deepEqual(Array.from(h.prime.state.cues, c => c.text), ["Next opening"]);
+});
+
+test("late episode headings cannot clear the first line twice after autoplay", () => {
+  const h = livePlayback();
+  const heading = h.document.createElement("div");
+  heading.className = "atvwebplayersdk-subtitle-text";
+  heading.textContent = "E1";
+  h.document.documentElement.append(heading);
+  h.sample(3500, "Episode one");
+  h.video.currentSrc = "blob:episode-two";
+  h.sample(0.25, "Opening");
+  h.sample(0.5, "Opening");
+  heading.textContent = "E2";
+  h.sample(0.75, "Next line");
+  assert.equal(h.prime.playback.episode, 1);
+  assert.deepEqual(Array.from(h.prime.state.cues, c => c.text), ["Opening", "Next line"]);
+});
+
+test("a new load on a reused media source clears history only when the playback position restarts", () => {
+  const h = livePlayback();
+  h.sample(1300, "Earlier episode");
+  h.video.emit("loadstart");
+  h.sample(1301, "Still playing");
+  assert.equal(h.prime.state.cues.length, 2);
+  h.video.emit("loadstart");
+  h.video.readyState = 0;
+  h.video.duration = NaN;
+  h.video.currentTime = 0;
+  h.prime.onTick();
+  h.video.readyState = 4;
+  h.video.duration = 1440;
+  h.sample(1, "Next opening");
+  assert.deepEqual(Array.from(h.prime.state.cues, c => c.text), ["Next opening"]);
+});
+
+test("a vocabulary lookup in an earlier transcript row saves the row timestamp, even after playback moves on", async () => {
+  const h = primeHarness({ deferredLookup: true });
+  const rows = h.cues(10);
+  h.video.currentTime = 15;
+  h.prime.onTick();
+  const word = rows[1].querySelector(".lm-word");
+  h.prime.ui.panel.emit("contextmenu", { target: word });
+  h.video.currentTime = 17;
+  h.pendingLookups[0].callback({ ok: true, result: { translation: "译文" } });
+  await h.flush();
+  assert.equal(h.vocab[0].time, 2);
+  assert.equal(h.vocab[0].context, h.prime.state.cues[1].text);
+});
+
+test("Prime selects a single visible native layer and skips duplicates, previews and other languages", () => {
+  const h = primeHarness();
+  const make = (parent, name, text = "") => {
+    const node = h.document.createElement("span");
+    node.className = name;
+    node.textContent = text;
+    parent.append(node);
+    return node;
+  };
+  const host = make(h.document.documentElement, "dv-player-fullscreen");
+  host.append(h.video);
+  const caption = "atvwebplayersdk-captions-text";
+  const layer = make(host, "atvwebplayersdk-captions-overlay");
+  make(layer, caption, "First");
+  make(layer, caption, "First");
+  make(layer, caption, "Second");
+  make(layer, caption, "日本語").setAttribute("lang", "ja");
+  make(layer, caption, "Hidden").style.visibility = "hidden";
+  make(make(host, "atvwebplayersdk-captions-overlay"), caption, "Another track");
+  make(h.document.documentElement, caption, "Preview");
+  h.prime.scrapeLiveCaption();
+  assert.equal(h.prime.state.cues[0].text, "First Second");
+  layer.style.opacity = "0";
+  h.video.currentTime = 0.2;
+  h.prime.scrapeLiveCaption();
+  assert.equal(h.prime.state.cues.length, 1, "our own CSS transparency must not suppress the selected layer");
+});
+
+test("an unconfirmed preview file cannot prevent subsequent native dialogue", () => {
+  const h = livePlayback();
+  h.prime.applyTrack("WEBVTT\nLanguage: en\n\n00:00.000 --> 00:03.000\nPreview", "en", "unknown");
+  assert.equal(h.prime.state.episodeTrack, false);
+  assert.equal(h.sample(10, "Real dialogue"), "Real dialogue");
+  assert.deepEqual(Array.from(h.prime.state.cues, c => c.text), ["Real dialogue"]);
+  assert.equal(h.prime.state.fullTrack, false);
+});
+
+test("a rewind uses cached timestamps while Prime is blank or still showing the outgoing frame", async () => {
+  const h = livePlayback();
+  h.sample(2, "First line");
+  h.sample(2.4, "First line");
+  h.sample(2.8, "");
+  h.sample(6, "Later line");
+  h.advance(150);
+  await h.flush();
+  const row = h.prime.ui.cueRows[0];
+  const requests = h.requests.filter(m => m.type === "LM_TRANSLATE").length;
+  assert.equal(requests, 1);
+  assert.equal(row.querySelector(".lm-cue-native").textContent, "translated:First line");
+  h.video.emit("seeking");
+  h.video.currentTime = 2.2;
+  h.video.emit("seeked");
+  assert.equal(h.prime.ui.activeRow, row);
+  assert.equal(h.sample(2.2, ""), "First line");
+  h.advance(800);
+  assert.equal(h.sample(2.25, "Later line"), "First line");
+  assert.equal(h.sample(2.3, "First line"), "First line");
+  assert.deepEqual(Array.from(h.prime.state.cues, cue => cue.start), [2000, 6000]);
+  h.advance(150);
+  assert.equal(h.requests.filter(m => m.type === "LM_TRANSLATE").length, requests);
+  assert.equal(h.prime.ui.activeRow, row);
+});
+
 test("Prime live captions follow each native line and reuse chronological rows on repeated seeks", () => {
   const h = livePlayback({ settings: { learningLang: "ja", japaneseFurigana: "off" } });
   const lines = ["こいつ 両腕の骨を", "体に火が付いたのに", "よーし いいだろう", "共に猛火の中へ飛び込んでやろう！"];
@@ -652,6 +835,30 @@ test("one-cue text tracks work and never fall back to a different learning langu
   onlyWrongLanguage.prime.syncTextTracks();
   assert.equal(onlyWrongLanguage.prime.state.cues.length, 0);
   assert.equal(onlyWrongLanguage.prime.state.fullTrack, false);
+});
+
+test("a growing native track skips metadata, fills earlier gaps and retains translated rows as the window advances", async () => {
+  const line = (startTime, text) => ({startTime, endTime: startTime + 1, text});
+  const track = { language: "en", kind: "captions", mode: "showing", cues: [line(1, "One")] };
+  const metadata = { language: "en", kind: "metadata", mode: "showing", cues: [line(0, "Unrelated")] };
+  const h = primeHarness({ textTracks: [metadata, track] });
+  const p = h.prime;
+  p.syncTextTracks();
+  await h.flush();
+  const row = p.ui.cueRows[0];
+  track.cues.push(line(4, "Four"));
+  h.video.currentTime = 4.1;
+  p.syncTextTracks();
+  assert.equal(p.ui.learningLine.textContent, "Four");
+  track.cues = [line(2, "Two"), line(4, "Four")];
+  p.syncTextTracks();
+  h.advance(120);
+  await h.flush();
+  assert.deepEqual(Array.from(p.state.cues, c => c.text), ["One", "Two", "Four"]);
+  assert.equal(p.ui.cueRows[0], row);
+  assert.equal(p.state.native[0], "translated:One");
+  assert.equal(p.state.native[2], "translated:Four");
+  assert.equal(p.ui.activeRow.dataset.seek, "4000");
 });
 
 test("a stale translation cannot overwrite subtitles after the native language changes", async () => {

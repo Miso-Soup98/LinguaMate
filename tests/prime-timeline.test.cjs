@@ -151,3 +151,122 @@ test("separate factory instances do not share observed ad intervals", () => {
   first.reset();
   assert.deepEqual(snapshot(second), [{ start: 20000, end: 30000 }]);
 });
+
+const { navigationIndex, recordLiveCaption } = context.lmPrimeTimeline;
+
+function transcript() {
+  const cues = [], translations = [];
+  let last = null;
+  return {
+    cues, translations,
+    seek() { last = null; },
+    sample(ms, text) {
+      last = recordLiveCaption(cues, translations, last, ms, text, 500);
+      return last;
+    }
+  };
+}
+
+test("rewinding fills missed lines in timestamp order and preserves translated rows", () => {
+  const t = transcript();
+  t.sample(10000, "Third");
+  t.translations[0] = "三";
+  t.seek();
+  t.sample(1000, "First");
+  t.translations[0] = "一";
+  t.sample(1250, "First");
+  t.sample(1500, "");
+  t.seek();
+  t.sample(5000, "Second");
+  const rows = t.cues.slice();
+  for (const [time, index] of [[10020, 2], [10650, 2], [1130, 0], [5130, 1]]) {
+    t.seek();
+    const sample = t.sample(time, rows[index].text);
+    assert.equal(sample.index, index);
+    assert.equal(sample.changed, false);
+    assert.equal(t.cues[index], rows[index]);
+  }
+  assert.deepEqual(t.cues.map(cue => cue.start), [1000, 5000, 10000]);
+  assert.deepEqual(t.translations, ["一", "", "三"]);
+  assert.equal(t.cues[0].end, 1500, "sampling near a confirmed end cannot overwrite silence");
+  assert.equal(navigationIndex(t.cues, 999), -1);
+  assert.equal(navigationIndex(t.cues, 4999), 0);
+  assert.equal(navigationIndex(t.cues, 5000), 1);
+});
+
+test("replaying over a brief observed gap keeps identical lines distinct even if a poll misses the gap", () => {
+  const t = transcript();
+  t.sample(1000, "はい");
+  t.sample(1250, "");
+  t.sample(1340, "はい");
+  t.sample(1600, "");
+  t.seek();
+  assert.equal(t.sample(1180, "はい").index, 0);
+  assert.equal(t.sample(1430, "はい").index, 1);
+  assert.deepEqual(t.cues.map(cue => [cue.start, cue.end]), [[1000, 1250], [1340, 1600]]);
+  t.seek();
+  t.sample(20000, "はい");
+  assert.equal(t.cues.length, 3);
+});
+
+test("continuous replay bridges partial observations without losing the original translated cue", () => {
+  const t = transcript();
+  t.sample(5300, "Already captured");
+  const original = t.cues[0];
+  t.translations[0] = "已读取";
+  t.seek();
+  t.sample(3500, "Already captured");
+  assert.equal(t.cues.length, 2, "unseen gaps cannot be assumed to be the same line");
+  for (let ms = 3750; ms <= 5500; ms += 250) t.sample(ms, "Already captured");
+  assert.equal(t.cues.length, 1);
+  assert.equal(t.cues[0], original);
+  assert.equal(original.start, 3500);
+  assert.deepEqual(t.translations, ["已读取"]);
+});
+
+test("a correction at the same player time reuses a matching later row without duplicating it", () => {
+  const t = transcript();
+  t.sample(2500, "完整");
+  const original = t.cues[0];
+  t.translations[0] = "Complete";
+  t.seek();
+  t.sample(2300, "完");
+  const sample = t.sample(2300, "完整");
+  assert.equal(sample.changed, true);
+  assert.equal(sample.index, 0);
+  assert.equal(t.cues.length, 1);
+  assert.equal(t.cues[0], original);
+  assert.equal(original.start, 2300);
+  assert.deepEqual(t.translations, ["Complete"]);
+});
+
+test("Japanese line wrapping changes neither the visible text nor the stored timestamp", () => {
+  const { sameCaptionText } = context.lmPrimeTimeline;
+  assert.equal(sameCaptionText(undefined, "字幕"), false);
+  assert.equal(sameCaptionText("a part", "apart"), false);
+  assert.equal(sameCaptionText("音声 ABC DEF", "音声 ABCDEF"), false);
+  const t = transcript();
+  t.sample(3000, "字幕の 表示です");
+  t.sample(3200, "字幕の表示です");
+  t.seek();
+  assert.equal(t.sample(3150, "字幕の表示\nです").changed, false);
+  assert.deepEqual(t.cues.map(cue => [cue.start, cue.text]), [[3000, "字幕の 表示です"]]);
+});
+
+test("rapid live lines split a stale long observation once and stay aligned on replay", () => {
+  const t = transcript();
+  for (let ms = 1000; ms < 3000; ms += 250) t.sample(ms, "A");
+  t.sample(3000, "");
+  for (const delay of [0, 30, 110]) {
+    t.seek();
+    t.sample(1200, "A");
+    for (const [ms, text] of [[1400, "B"], [1500, "C"], [1600, "D"]]) {
+      const result = t.sample(ms + delay, text);
+      assert.equal(t.cues[result.index].text, text);
+    }
+    t.sample(2000, "");
+    assert.deepEqual(t.cues.map(cue => [cue.start, cue.end, cue.text]), [
+      [1000, 1400, "A"], [1400, 1500, "B"], [1500, 1600, "C"], [1600, 2000, "D"]
+    ]);
+  }
+});

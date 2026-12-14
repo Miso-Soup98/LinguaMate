@@ -455,6 +455,13 @@ const longTrack=Array.from({length:1200},(_,i)=>({
   start:i*2000,end:i*2000+1800,text:wordsPerLine+' '+i
 }));
 p.applyTrack(JSON.stringify(longTrack),'en','content');
+fixtureCheck('A prefetched track from a different scene cannot displace the current live transcript',
+  !p.state.fullTrack&&p.ui.panelBody.textContent.includes('A short line'));
+heading.textContent='Next episode';
+p.onTick();
+fixtureCheck('A same-page episode change releases the old transcript and overlay before the new subtitles arrive',
+  !p.state.cues.length&&!p.ui.cueRows.length&&!p.ui.learningLine.textContent&&p.ui.archiveButton.disabled);
+p.applyTrack(JSON.stringify(longTrack),'en','content');
 if (!p.state.followTranscript) p.ui.followButton.click();
 await viewportFrame();
 const longPanel=p.ui.panelBody;
