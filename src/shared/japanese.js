@@ -198,6 +198,90 @@
     return result;
   }
 
+  // Official readings belong to a particular span of one caption. Apply them
+  // to a copy so that the same text in another episode keeps its own reading.
+  // A single ruby may cover multiple tokenizer units, e.g. 赤 + 石.
+  function withRuby(tokens, text, ruby) {
+    if (!Array.isArray(ruby) || !ruby.length || !tokens?.length) return tokens;
+    const spans = [];
+    for (const item of ruby.slice(0, 256)) {
+      const { start, end, reading } = item || {};
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < (spans.at(-1)?.end || 0) ||
+          end <= start || end > text.length || end - start > 100 ||
+          !/\p{Script=Han}/u.test(text.slice(start, end)) ||
+          typeof reading !== "string" || !/^[ぁ-ゖァ-ヶー]{1,100}$/u.test(reading)) continue;
+      spans.push({ start, end, reading: kana(reading) });
+    }
+    if (!spans.length) return tokens;
+    const out = [];
+    let offset = 0, k = 0;
+    for (let i = 0; i < tokens.length;) {
+      const first = tokens[i], start = offset;
+      offset += first.surface.length;
+      i++;
+      if (!spans[k] || spans[k].start >= offset) { out.push(first); continue; }
+      const annotations = [], parts = [first];
+      while (spans[k] && spans[k].start < offset) {
+        const span = spans[k++];
+        annotations.push(span);
+        while (i < tokens.length && offset < span.end) {
+          offset += tokens[i].surface.length;
+          parts.push(tokens[i++]);
+        }
+      }
+      const surface = text.slice(start, offset);
+      const spell = (base) => {
+        let cursor = start, value = "";
+        for (const span of annotations) {
+          if (span.end > start + base.length || base.slice(span.start - start, span.end - start) !== text.slice(span.start, span.end)) return "";
+          value += base.slice(cursor - start, span.start - start) + span.reading;
+          cursor = span.end;
+        }
+        value += base.slice(cursor - start);
+        return isKana(value) ? kana(value) : "";
+      };
+      const last = parts.at(-1);
+      const lemma = parts.length === 1 ? first.lemma || surface :
+        surface.slice(0, -last.surface.length) + (last.lemma || last.surface);
+      const unit = { ...first, start, end: offset, surface, text: surface, isWordLike: true,
+        lemma, reading: spell(surface), baseReading: spell(lemma), ruby: annotations, officialReading: true };
+      // Ruby describes the surface form. A stem such as 来 in 来た (きた)
+      // changes its reading in the dictionary form 来る (くる).
+      if (parts.length === 1 && first.baseReading &&
+          (unit.reading === first.reading || /^(カ変|サ変|ラ変)/.test(first.parts?.[0]?.type))) {
+        unit.baseReading = first.baseReading;
+      }
+      if (parts.length > 1) {
+        unit.compound = true;
+        unit.pos = "名詞"; unit.posDetail = ["一般"];
+        unit.parts = parts.flatMap(part => part.parts || []);
+        unit.conjugation = last.conjugation;
+        unit.candidates = [];
+      }
+      // Keep an identifiable component (e.g. 館 in 館です) consistent with
+      // the whole. Never split a single reading arbitrarily across two parts.
+      if (unit.parts?.length) {
+        let cursor = start;
+        unit.parts = unit.parts.map(part => {
+          const begin = cursor;
+          cursor += part.surface.length;
+          const mark = annotations.find(span => span.start === begin && span.end === cursor);
+          if (!mark) return part;
+          const baseReading = part.surface === part.lemma ? mark.reading :
+            projectReading(part.surface, part.lemma, mark.reading, part.type) || part.baseReading;
+          return { ...part, reading: mark.reading, baseReading, officialReading: true };
+        });
+      }
+      if (unit.reading !== first.reading || unit.baseReading !== first.baseReading) {
+        delete unit.entryId;
+        delete unit.audioReading;
+      }
+      unit.termKey = termKey(unit);
+      out.push(unit);
+    }
+    return out;
+  }
+
   function moras(value) {
     const hiragana = kana(value);
     if (!/^[ぁ-ゖー]+$/u.test(hiragana)) return [];
@@ -210,7 +294,7 @@
   }
 
   globalThis.lmJapanese = Object.freeze({
-    analyzeTokens, termKey, moras, baseReading, inflectedReading, toHiragana: kana, isJapanese: japanese,
+    analyzeTokens, withRuby, termKey, moras, baseReading, inflectedReading, toHiragana: kana, isJapanese: japanese,
     lookupForm: (value) => normalized(typeof value === "string" ? value : value && (value.lemma || value.surface || value.text)),
     conjugationLabel: (value) => value && value.conjugation ? value.conjugation.labels.join(" · ") : ""
   });

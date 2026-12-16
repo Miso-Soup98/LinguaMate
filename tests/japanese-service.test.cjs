@@ -42,6 +42,53 @@ test("local service lazily loads real bundled data once and analyzes complete Ja
   assert.equal(reads.length, before);
 });
 
+test("official ruby stays local to a caption and survives both lookup modes without changing irregular lemmas", async () => {
+  const { service } = harness();
+  const line = "この赤石はエイジャといって―";
+  const unannotated = await service.analyze(line);
+  const tokens = await service.analyze(line, [{ start: 2, end: 4, reading: "せきせき" }], "zh-CN");
+  const stone = tokens.find(t => t.surface === "赤石");
+  assert.equal(stone.baseReading, "せきせき");
+  assert.equal(stone.officialReading, true);
+  assert.equal(tokens.map(t => t.surface).join(""), line);
+  for (const brief of [true, false]) {
+    const card = await service.lookup("赤石", "zh-CN", line, stone, true, brief);
+    assert.equal(card.japanese.baseReading, "せきせき");
+    assert.equal(card.pronunciation.speechText, "せきせき");
+    assert.equal(card.phonetic, "せきせき");
+  }
+  assert.deepEqual(await service.analyze(line), unannotated);
+  assert.ok(!unannotated.some(t => t.officialReading));
+  const irregular = (await service.analyze("来た。", [{ start: 0, end: 1, reading: "き" }]))[0];
+  assert.equal(irregular.reading, "きた");
+  assert.equal(irregular.baseReading, "くる");
+});
+
+test("noun context selects attested readings, compound readings are preserved and native hints take priority", async () => {
+  const { service } = harness();
+  for (const [line, reading] of [
+    ["あの島 全体が わたくしの館です", "やかたです"], ["図書館に行く", "としょかん"],
+    ["映画館", "えいがかん"], ["本館", "ほんかん"], ["鹿の角が生える", "つの"],
+    ["この角を右に曲がる", "かど"], ["財布が空だ", "からだ"], ["空を飛ぶ", "そら"]
+  ]) {
+    const tokens = await service.analyze(line);
+    assert.ok(tokens.some(t => t.reading === reading), line + " " + tokens.map(t => t.reading));
+  }
+  const source = "私の館です";
+  const plain = (await service.analyze(source)).find(t => t.lemma === "館");
+  const marked = (await service.analyze(source, [{ start: 2, end: 3, reading: "かん" }])).find(t => t.lemma === "館");
+  assert.equal(plain.baseReading, "やかた");
+  assert.equal(marked.reading, "かんです");
+  assert.equal(marked.parts[0].reading, "かん");
+  const part = await service.lookup("館", "zh-CN", source, {
+    partIndex: 0, groupStart: marked.start, groupSurface: marked.surface, ruby: marked.ruby
+  }, true);
+  assert.equal(part.japanese.baseReading, "かん");
+  assert.notEqual(plain.termKey, marked.termKey);
+  assert.equal((await service.lookup(marked.surface, "zh-CN", source, marked, true)).japanese.baseReading, "かん");
+  assert.equal((await service.analyze(source)).find(t => t.lemma === "館").baseReading, "やかた");
+});
+
 test("lookup uses the contextual dictionary form, real dictionary meanings and base reading", async () => {
   const { service } = harness();
   const card = await service.lookup("来なかった", "zh-CN", "彼は昨日来なかった。", {});
@@ -85,6 +132,11 @@ test("Chinese cards match Japanese records locally, including English homonyms a
 test("the selected inflection finds an adjacent Japanese expression without leaking to other occurrences", async () => {
   const { service } = harness();
   const line = "水を飲んだ。薬を飲んだ。";
+  const tokens = await service.analyze(line, [], "zh-CN");
+  const heads = tokens.filter(t => t.expressionHint?.head);
+  assert.deepEqual(Array.from(heads, t => t.expressionHint.form), ["水を飲む", "薬を飲む"]);
+  assert.equal(tokens.find(t => t.surface === "薬").expressionHint.form, "薬を飲む");
+  assert.ok(!(await service.analyze(line, [], "en")).some(t => t.expressionHint));
   const water = await service.lookup("飲んだ", "zh-CN", line, { start: 2 }, true);
   const drug = await service.lookup("飲んだ", "zh-CN", line, { start: line.lastIndexOf("飲んだ") }, true);
   assert.equal(water.translation, "喝水");
@@ -114,6 +166,9 @@ test("a missing Chinese sense falls back to Japanese input, not the English defi
   context.translateText = async (...args) => { calls.push(args); return {text:"岩石"}; };
   const pending = await service.lookup("岩石", "zh-CN", "岩石だ。", {}, true);
   assert.equal(pending.directWord, "岩石");
+  const mini = await service.lookup("岩石", "zh-CN", "岩石だ。", {}, true, true);
+  assert.equal(mini.directWord, "岩石");
+  assert.equal(mini.phonetic, "がんせき");
   assert.deepEqual(calls, [], "staged cards render local analysis without waiting on a network request");
   const result = await service.lookup("岩石", "zh-CN", "岩石だ。", {});
   assert.deepEqual(calls, [["岩石", "ja", "zh-CN"]]);

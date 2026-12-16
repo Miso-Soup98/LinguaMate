@@ -110,7 +110,7 @@ test("quick mouse passes cancel lookup; a deliberate hover performs one lookup",
   assert.equal(h.lookupRequests().length, 1, "remaining over one word must not refetch it");
 });
 
-test("a preview ignores quick passes, then starts lookup at 100 ms and keeps the old card stable while crossing words", async () => {
+test("a prefetched mini card needs no lookup, details load on demand and stay stable while crossing words", async () => {
   const h = primeHarness({ deferredLookup: true, wordPreview: word => "brief-" + word });
   h.cues();
   const [first, second] = h.prime.ui.learningLine.querySelectorAll(".lm-word");
@@ -119,10 +119,16 @@ test("a preview ignores quick passes, then starts lookup at 100 ms and keeps the
   assert.ok(h.prime.ui.dict.classList.contains("lm-hidden"));
   assert.equal(h.pendingLookups.length, 0);
   h.advance(1);
-  assert.equal(h.pendingLookups.length, 1, "no second delay after displaying a preview");
+  assert.equal(h.pendingLookups.length, 0, "hover uses the local preview without a dictionary call");
+  assert.ok(h.prime.ui.dict.classList.contains("lm-mini"));
+  assert.equal(h.prime.ui.dict.querySelector(".lm-word-card"), null);
   assert.match(h.prime.ui.dict.textContent, /brief-Sentence/);
+  h.prime.ui.dict.querySelector(".lm-open-full").click();
+  assert.equal(h.pendingLookups.length, 1);
+  assert.ok(!h.prime.ui.dict.classList.contains("lm-mini"));
   h.pendingLookups[0].callback({ ok: true, result: { word: first.dataset.word, translation: "complete" } });
   await h.flush();
+  assert.ok(h.prime.ui.dict.querySelector(".lm-word-card"));
   h.leave(first, second); h.hover(second, first); h.advance(80);
   assert.match(h.prime.ui.dict.textContent, /complete/);
   h.leave(second, first); h.hover(first, second); h.advance(500); await h.flush();
@@ -613,7 +619,7 @@ test("same-page autoplay starts a clean episode even with hidden controls and a 
   assert.equal(playback.timeline.breaks().length, 0);
   assert.ok(h.postedMessages.some(({message}) => message.type === "LM_PRIME_SESSION" && message.episode === 1));
   assert.equal(h.sample(1, "Next episode"), "Next episode");
-  h.pendingTranslations[0].callback({ ok: true, result: { text: "[0] 旧译文" } });
+  h.pendingTranslations[0].callback({ ok: true, result: { text: "旧译文" } });
   await h.flush();
   assert.equal(state.native[0], "");
   const post = data => h.window.emit("message", { source: h.window, data: {source: "linguamate-prime", scope: playback.scope, ...data} });
@@ -762,7 +768,7 @@ test("a rewind uses cached timestamps while Prime is blank or still showing the 
   h.advance(150);
   await h.flush();
   const row = h.prime.ui.cueRows[0];
-  const requests = h.requests.filter(m => m.type === "LM_TRANSLATE").length;
+  const requests = h.requests.filter(m => m.type === "LM_TRANSLATE_CUES" || m.type === "LM_TRANSLATE").length;
   assert.equal(requests, 1);
   assert.equal(row.querySelector(".lm-cue-native").textContent, "translated:First line");
   h.video.emit("seeking");
@@ -775,7 +781,7 @@ test("a rewind uses cached timestamps while Prime is blank or still showing the 
   assert.equal(h.sample(2.3, "First line"), "First line");
   assert.deepEqual(Array.from(h.prime.state.cues, cue => cue.start), [2000, 6000]);
   h.advance(150);
-  assert.equal(h.requests.filter(m => m.type === "LM_TRANSLATE").length, requests);
+  assert.equal(h.requests.filter(m => m.type === "LM_TRANSLATE_CUES" || m.type === "LM_TRANSLATE").length, requests);
   assert.equal(h.prime.ui.activeRow, row);
 });
 
@@ -838,7 +844,7 @@ test("translations arriving after a live rewind stay with their original sentenc
   const pending = h.prime.translateCues(h.prime.state.cues, h.prime.state.token);
   h.video.emit("seeked");
   h.sample(3, "Earlier sentence");
-  h.pendingTranslations[0].callback({ ok: true, result: { text: "[0] 后一句" } });
+  h.pendingTranslations[0].callback({ ok: true, result: { text: "后一句" } });
   await pending;
   assert.deepEqual(Array.from(h.prime.state.native), ["", "后一句"]);
   assert.equal(h.prime.ui.cueRows[0].querySelector(".lm-cue-native"), null);
@@ -923,9 +929,9 @@ test("a stale translation cannot overwrite subtitles after the native language c
   updateSettings(h, { nativeLang: "de" });
   assert.equal(h.pendingTranslations.length, 2);
   assert.equal(h.pendingTranslations[1].message.to, "de");
-  h.pendingTranslations[1].callback({ ok: true, result: { text: "[0] Neue Übersetzung\n[1] Neuer Satz" } });
+  h.pendingTranslations[1].callback({ ok: true, translations: ["Neue Übersetzung", "Neuer Satz"] });
   await h.flush();
-  h.pendingTranslations[0].callback({ ok: true, result: { text: "[0] obsolete translation" } });
+  h.pendingTranslations[0].callback({ ok: true, translations: ["obsolete translation", "obsolete"] });
   await oldTask;
   assert.equal(h.prime.state.native[0], "Neue Übersetzung");
   assert.equal(h.prime.ui.nativeLine.textContent, "Neue Übersetzung");

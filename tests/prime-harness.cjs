@@ -63,6 +63,8 @@ class Element extends Events {
   get isConnected() { return this === this.ownerDocument.documentElement || !!this.parentElement?.isConnected; }
   set textContent(value) { this.replaceChildren(); this._text = String(value ?? ""); }
   get textContent() { return this._text + this.children.map((node) => node.textContent).join(""); }
+  get childNodes() { return this.children; }
+  get nodeValue() { return this.nodeType === 3 ? this._text : null; }
   set innerText(value) { this.textContent = value; }
   get innerText() { return this.textContent; }
   set innerHTML(html) {
@@ -163,6 +165,7 @@ class Element extends Events {
 
 function primeHarness({ deferredLookup = false, deferredTranslation = false, deferredSettings = false, initialVocab = [], vocabErrors = {}, settings = {}, textTracks = [], japaneseTokens, lookupResult, wordPreview } = {}) {
   const document = new Events();
+  document.contentType = "text/html";
   document.createElement = (tag) => new Element(tag, document);
   document.createTextNode = (text) => { const node = new Element("#text", document, 3); node._text = text; return node; };
   document.createDocumentFragment = () => new Element("#fragment", document, 11);
@@ -224,9 +227,10 @@ function primeHarness({ deferredLookup = false, deferredTranslation = false, def
         } else if (message.type === "LM_SET_SETTINGS") {
           backendSettings = { ...backendSettings, ...message.settings };
           callback({ ok: true, settings: { ...backendSettings } });
-        } else if (message.type === "LM_TRANSLATE") {
+        } else if (message.type === "LM_TRANSLATE_CUES" || message.type === "LM_TRANSLATE") {
           if (deferredTranslation) pendingTranslations.push({ message, callback });
-          else callback({ ok: true, result: { text: message.text.split("\n").map((line) => line.replace(/^(\[\d+\])\s*/, "$1 translated:")).join("\n") } });
+          else if (message.type === "LM_TRANSLATE_CUES") callback({ ok: true, translations: message.lines.map(line => "translated:" + line) });
+          else callback({ ok: true, result: { text: "translated:" + message.text } });
         } else if (message.type === "LM_VOCAB_LIST") {
           callback({ ok: true, vocab: vocab.map((item) => ({ ...item })), known: {} });
         } else if (message.type === "LM_VOCAB_ADD") {
@@ -260,7 +264,7 @@ function primeHarness({ deferredLookup = false, deferredTranslation = false, def
     requestAnimationFrame: (fn) => setTimeout(fn, 16), cancelAnimationFrame: clearTimeout
   });
   const file = path.resolve(__dirname, "../src/content/prime.js");
-  for (const name of ["defaults.js", "frequency.js", "captions.js", "feedback.js", "japanese.js", "japanese-ui.js", "japanese-client.js", "vocab-button.js", "word-card.js", "dict-session.js", "prime-manifest.js", "prime-timeline.js"]) {
+  for (const name of ["defaults.js", "frequency.js", "captions.js", "feedback.js", "japanese.js", "japanese-ui.js", "japanese-client.js", "vocab-button.js", "word-card.js", "dict-session.js", "transcript-window.js", "prime-manifest.js", "prime-timeline.js"]) {
     const helper = path.resolve(__dirname, "../src/shared", name);
     vm.runInContext(fs.readFileSync(helper, "utf8"), context, { filename: helper });
   }

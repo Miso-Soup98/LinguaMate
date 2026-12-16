@@ -156,7 +156,7 @@
       nativeRecording: Boolean(recordings[kana]),
       // Written forms preserve lexical prosody for the synthesizer when the
       // pronunciation index has one supported reading. Otherwise keep the kana.
-      speechText: !analysis.parts?.[0]?.correctedReading && readings.size === 1 && readings.has(kana) ? word : kana
+      speechText: !analysis.officialReading && !analysis.parts?.[0]?.correctedReading && readings.size === 1 && readings.has(kana) ? word : kana
     };
   }
 
@@ -379,12 +379,62 @@
     return resolved;
   }
 
+  // IPADIC often prefers the on-reading of an isolated kanji even when
+  // the neighbouring nouns or predicate identify a different sense. Require
+  // both a local grammatical cue and a matching non-name dictionary form.
+  const nominalContexts = new Map([
+    ["館", [
+      ["かん", /(?:当|本|別|新|旧|号|図書|美術|映画|博物|資料|科学|記念|公民|会|水族|体育|大使|領事|旅|旅客|中央|文化)$/, /^(?:内|外|長|員|内放送|の開館|の閉館)/],
+      ["やかた", /(?:の|我が|わが|この|あの|その|どの|古い|大きな|小さな|立派な|不気味な|怪しい|住む|住んでいる|建つ)$/, /^(?:に|へ|で)(?:住|暮|忍び込|たどり着)/]
+    ]],
+    ["角", [
+      ["つの", /(?:鹿|シカ|牛|ウシ|山羊|ヤギ|サイ|鬼|おに|竜|龍|悪魔|トナカイ|カブトムシ)の$/, /^(?:が|を)(?:生え|生や|伸ば|突き立て)/],
+      ["かど", /(?:道|通り|廊下|机|テーブル|部屋|箱|交差点|最初|次|二つ目|一つ目)の$/, /^(?:を|で)(?:右に|左に)?曲が/],
+      ["かく", /(?:三角形|四角形|直線|直角|中心)の$/, /^の(?:二等分線|大きさ|度数|和)/]
+    ]],
+    ["空", [
+      ["から", /(?:財布|箱|瓶|びん|ボトル|容器|部屋|グラス|コップ|冷蔵庫|ポケット)(?:が|は|の中は)$/, /^(?:にする|にし[てた]|っぽ|の(?:箱|瓶|ボトル|缶|容器))/],
+      ["そら", /(?:青い|広い|暗い|夜の|夏の|冬の|秋の|朝の|夕方の|満天の)$/, /^(?:を(?:見上げ|飛|仰)|が(?:晴れ|青|曇)|に(?:浮か|輝))/]
+    ]],
+    ["市場", [
+      ["いちば", /(?:魚|青果|朝の|町の|築地|豊洲)$/, /^(?:で|へ|に)(?:魚|野菜|買い物|仕入れ)/],
+      ["しじょう", /(?:金融|株式|為替|労働|証券|不動産|国内|海外|世界|消費|経済|中国|日本の株式)$/, /^(?:規模|経済|価格|調査|シェア|が拡大)/]
+    ]],
+    ["金", [
+      ["かね", /(?:お|手持ちの|有り|持ち|稼いだ|借りた|貯めた)$/, /^(?:を(?:払|貸|借|返|稼|貯め|使|くれ)|が(?:足り|かか|要る|欲し))/],
+      ["きん", /(?:純|黄金の|純度|銀と)$/, /^(?:メダル|価格|の延べ棒|と銀|の指輪)/]
+    ]],
+    ["方", [
+      ["かた", /(?:この|あの|その|どの|こちらの|そこにいる|お客様の)$/, /^(?:は|が)(?:先生|お客様|医師|医者|お医者|社長|いらっしゃ|どなた|誰|ご本人)/],
+      ["ほう", /(?:右|左|北|南|西|東|こちら|そちら|あちら|前|後ろ)の$/, /^が(?:いい|良い|早い|好き|大きい|小さい|強い|安い)/]
+    ]],
+    ["主", [
+      ["あるじ", /(?:屋敷|館|城|家|宿|店|邸宅)の$/, null],
+      ["ぬし", /(?:持ち|飼い|雇い|送り|落とし|沼の|湖の|池の|噂の|声の)$/, null],
+      ["おも", null, /^(?:な|に)/]
+    ]]
+  ]);
+
+  function nominalReading(tokens, index, analyzer) {
+    const token = tokens[index], rules = nominalContexts.get(token.surface_form);
+    if (!rules || token.pos !== "名詞" || /^(固有名詞|接尾)$/.test(token.pos_detail_1)) return null;
+    const text = span => span.map(t => t.surface_form).join("").replace(/\s+/g, "");
+    const before = text(tokens.slice(Math.max(0, index - 7), index));
+    const after = text(tokens.slice(index + 1, index + 8));
+    const matches = rules.filter(([, left, right]) => left?.test(before) || right?.test(after));
+    if (matches.length !== 1) return null;
+    const reading = matches[0][0];
+    const form = exactForms(analyzer, token.surface_form).find(f => f.pos === "名詞" &&
+      !/^(固有名詞|接尾)$/.test(f.pos_detail_1) && indexKey(f.reading) === reading);
+    return form ? { ...form, word_position: token.word_position, correctedReading: true } : null;
+  }
+
   function applyContextualReadings(tokens, analyzer, dict, lexicon) {
     for (let index = 0; index < tokens.length; index += 1) {
       const token = tokens[index];
       const after = tokens[index + 1];
       if (token.surface_form !== "後") {
-        tokens[index] = resolveTokenReading(analyzer, dict, lexicon, tokens, index) || token;
+        tokens[index] = nominalReading(tokens, index, analyzer) || resolveTokenReading(analyzer, dict, lexicon, tokens, index) || token;
         continue;
       }
       const before = tokens[index - 1];
@@ -424,7 +474,17 @@
     return { ...token, reading, basic_reading: attested, otherReadings: [], correctedReading: true };
   }
 
-  async function analyze(text) {
+  async function analyze(text, ruby, to) {
+    let tokens = await analyzePlain(text);
+    if (ruby?.length) tokens = lmJapanese.withRuby(tokens, text, ruby);
+    const locale = chineseLocale(to);
+    if (!locale || !tokens.length) return tokens;
+    const local = await chineseFile(locale);
+    if (!local) return tokens;
+    return attachExpressions(tokens, text, local, locale);
+  }
+
+  async function analyzePlain(text) {
     if (typeof text !== "string" || text.length > 12000) throw new Error("invalid_japanese_text");
     if (!text) return [];
     if (sentences.has(text)) return sentences.get(text);
@@ -572,7 +632,7 @@
 
   async function resolveAnalysis(surface, context, hint) {
     const hintPhrase = hint && hint.isPhrase === true;
-    const contextTokens = context && context.length <= 12000 ? await analyze(context) : [];
+    const contextTokens = context && context.length <= 12000 ? await analyze(context, hint?.ruby) : [];
     if (Number.isInteger(hint?.partIndex) && typeof hint.groupSurface === "string") {
       let group = contextTokens.find(token => token.start === hint.groupStart && token.surface === hint.groupSurface);
       if (!group) group = (await analyze(hint.groupSurface)).find(token => token.surface === hint.groupSurface);
@@ -640,23 +700,44 @@
     "休暇をとる": ["休假", "休假"]
   };
 
-  async function findExpression(analysis, context, local, locale) {
-    if (!local || !context || context.length > 12000 || !analysis.start ||
-        !/^(動詞|形容詞)$/.test(analysis.pos) || !context.startsWith(analysis.surface, analysis.start)) return null;
-    const tokens = await analyze(context);
-    const at = tokens.findIndex(t => t.start === analysis.start && t.surface === analysis.surface);
+  function expressionAt(tokens, at, context, local, locale) {
+    const analysis = tokens[at];
+    if (!analysis || !/^(動詞|形容詞)$/.test(analysis.pos)) return null;
     let best = null;
     for (let i = at - 1; i >= 0 && i >= at - 6; i--) {
+      if (/^\s+$/.test(tokens[i].surface)) continue;
       if (tokens[i].pos === "記号" || !tokens[i].isWordLike) break;
-      const form = context.slice(tokens[i].start, analysis.start) + analysis.lemma;
+      const form = context.slice(tokens[i].start, analysis.start).replace(/\s/g, "") + analysis.lemma;
       const custom = studyExpressions[form]?.[locale === "zh-TW" ? 1 : 0];
       const text = custom || local.phrases[form];
-      if (text) best = { form, text, custom: Boolean(custom) };
+      if (text) best = { form, text, custom: Boolean(custom), first: i };
     }
     return best;
   }
 
-  async function lookup(word, to, context, hint, staged = false) {
+  function attachExpressions(tokens, context, local, locale) {
+    const result = tokens.slice();
+    for (let end = 1; end < tokens.length; end++) {
+      const match = expressionAt(tokens, end, context, local, locale);
+      if (!match) continue;
+      const { form, text } = match;
+      for (let i = match.first; i <= end; i++) {
+        if (!tokens[i].isWordLike || (result[i].expressionHint?.form.length || 0) >= form.length) continue;
+        result[i] = { ...tokens[i], expressionHint: { form, text, locale, head: i === end } };
+      }
+    }
+    return result;
+  }
+
+  async function findExpression(analysis, context, local, locale) {
+    if (!local || !context || context.length > 12000 || !analysis.start ||
+        !/^(動詞|形容詞)$/.test(analysis.pos) || !context.startsWith(analysis.surface, analysis.start)) return null;
+    const tokens = await analyze(context, analysis.ruby);
+    const at = tokens.findIndex(t => t.start === analysis.start && t.surface === analysis.surface);
+    return expressionAt(tokens, at, context, local, locale);
+  }
+
+  async function lookup(word, to, context, hint, staged = false, brief = false) {
     const surface = normalized(word).trim();
     if (!surface || surface.length > 500) throw new Error("invalid_word");
     context = String(context || "");
@@ -695,10 +776,21 @@
     analysis.termKey = lmJapanese.termKey(analysis);
     analysis.grammarNotes = grammarNotes(analysis);
     const [localized, expression, pronunciation] = await Promise.all([
-      locale ? chineseRows(records, locale, local) : null,
-      locale ? findExpression(analysis, context, local, locale) : null,
+      locale ? chineseRows(brief ? records.slice(0, 1) : records, locale, local) : null,
+      locale && !brief ? findExpression(analysis, context, local, locale) : null,
       pronunciationFor(analysis, records)
     ]);
+    if (brief) {
+      const record = records[0], sense = record?.s[0];
+      const translation = locale && record ? chineseGloss(localized.get(record.id)?.[sense.sourceIndex])
+        : /^en(?:-|$)/i.test(to) ? sense?.g.join("; ") : "";
+      // Return the local reading immediately. The card can request missing
+      // translations independently and share that request with a click.
+      const directWord = translation ? "" : surface;
+      const { lemma, baseReading, reading, pos, entryId, conjugation } = analysis;
+      return { word: surface, translation, directWord, phonetic: baseReading || reading, pronunciation,
+        summaryLabel: directWord ? "原词直译" : "", japanese: { surface, lemma, baseReading, reading, pos, entryId, conjugation } };
+    }
     const entries = records.flatMap((record) => record.s.map((sense) => {
       const row = localized?.get(record.id)?.[sense.sourceIndex];
       return {

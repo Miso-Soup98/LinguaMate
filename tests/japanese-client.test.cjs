@@ -66,6 +66,24 @@ test("late analyses cannot overwrite a newer caption or a non-Japanese render", 
   assert.equal(target.textContent, "English sentence");
 });
 
+test("only the line anchoring the open card delays its new word nodes", async () => {
+  const h = harness(), active = h.createTarget(), other = h.createTarget();
+  const card = h.document.createElement("div");
+  card.className = "lm-dict";
+  h.document.documentElement.appendChild(card);
+  const a = h.client.render(active, analysis.surface), b = h.client.render(other, analysis.surface);
+  await flush();
+  const anchor = active.querySelector(".lm-word");
+  anchor.classList.add("lm-word-active");
+  h.pending[0]({ ok: true, tokens: [analysis] });
+  await Promise.all([a, b]);
+  assert.equal(active.querySelector(".lm-word"), anchor);
+  assert.equal(other.querySelector("rt").textContent, analysis.reading);
+  anchor.classList.remove("lm-word-active");
+  h.timers.shift()();
+  assert.equal(active.querySelector("rt").textContent, analysis.reading);
+});
+
 test("analysis completion waits for an active hover before replacing fallback word nodes", async () => {
   const h = harness(); const target = h.createTarget();
   const promise = h.client.render(target, analysis.surface, { lang: "ja", furigana: "all" }); await flush();

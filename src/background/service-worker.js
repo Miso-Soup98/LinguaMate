@@ -134,7 +134,27 @@ async function handleMessage(message) {
         ok: true,
         result: await translateText(message.text, message.from, message.to, message.refresh === true)
       };
+    case "LM_TRANSLATE_CUES": {
+      if (!Array.isArray(message.lines) || !message.lines.length || message.lines.length > 30) {
+        throw new Error("invalid_cue_batch");
+      }
+      const lines = message.lines.map(line => cleanText(line, "cue", 12000, false));
+      const from = cleanLang(message.from), to = cleanLang(message.to);
+      return { ok: true, translations: await translateLines(lines, from, to, true) };
+    }
     case "LM_LOOKUP":
+      if (message.brief === true) {
+        const word = cleanText(message.word, "word", 500, false).trim();
+        const from = cleanLang(message.from), to = cleanLang(message.to, "zh-CN");
+        if (from === "ja") {
+          const result = await lmJapaneseService.lookup(word, to, message.context, message.japanese, true, true);
+          return { ok: true, result };
+        }
+        if (/^en(?:-|$)/i.test(from) && to !== from) {
+          const result = await translateText(word, from, to);
+          return { ok: true, result: { word, translation: result.text, phonetic: result.phonetic } };
+        }
+      }
       return {
         ok: true,
         result: await lookupWord(message.word, message.from, message.to, message.context,
@@ -161,7 +181,7 @@ async function handleMessage(message) {
     case "LM_JA_AUDIO_READINGS":
       return { ok: true, tokens: await lmJapaneseService.audioReadings(message.text, message.kana) };
     case "LM_JA_ANALYZE":
-      return { ok: true, tokens: await lmJapaneseService.analyze(message.text) };
+      return { ok: true, tokens: await lmJapaneseService.analyze(message.text, message.ruby, message.to) };
     case "LM_JA_RECORDING": {
       const url = await lmJapaneseService.recordingUrl(message.word, message.kana);
       if (!url) return { ok: true, audio: "" };
@@ -734,7 +754,12 @@ async function translateText(text, from, to, refresh = false) {
   if (cached && !refresh) return cached;
   if (refresh) cache.delete(key);
 
-  if (!refresh && translationRequests.has(key)) return translationRequests.get(key);
+  if (!refresh && translationRequests.has(key)) {
+    const shared = await translationRequests.get(key);
+    // A card may have joined a subtitle batch. If a marker was lost the
+    // shared job released this key, so the card can now request just its line.
+    return shared.retrySingle ? translateText(clean, from, to) : shared;
+  }
   const pending = fetchTranslation(clean, from, to).then((result) => {
     // An explicit retry supersedes older work. A late automatic response must
     // never replace the user's newer translation in the shared cache.
@@ -972,7 +997,50 @@ async function previewWords(lines, from, to) {
   return lines.map((_, index) => glosses.get(index) || "");
 }
 
-async function translateLines(lines, from, to) {
+// Accept only unambiguous caption boundaries. If [1] disappears between
+// [0] and [2], even [0] may contain two merged translations. Never attach
+// that text to [0], nor make it available to other lookups via the cache.
+function parseCaptionBatch(text, items) {
+  const found = new Map();
+  const markers = [...text.matchAll(/[\[［]\s*([0-9０-９]+)\s*[\]］]/g)];
+  const positions = new Map(items.map(({ index }, position) => [index, position]));
+  const order = markers.map(match => positions.get(Number(match[1].normalize("NFKC"))));
+  if (order.some((position, i) => position === undefined || (i && position <= order[i - 1]))) return found;
+  for (const [i, marker] of markers.entries()) {
+    const position = order[i];
+    if ((order[i + 1] ?? items.length) !== position + 1) continue;
+    const value = text.slice(marker.index + marker[0].length, markers[i + 1]?.index).trim();
+    if (value && !/[\r\n]/.test(value)) found.set(items[position].index, value);
+  }
+  return found;
+}
+
+async function translateCaptionGroups(items, from, to, found) {
+  // Limit encoded URL size as well as row count. Japanese characters can
+  // occupy nine URL characters each. Keep the provider requests sequential
+  // within one player worker and let the player schedule individual retries.
+  let group = [], size = 0;
+  const flush = async () => {
+    if (!group.length) return;
+    const query = group.map(({ line, index }) => "[" + index + "] " + line).join("\n");
+    const { text } = await translateGoogle(query, from, to, false);
+    for (const [index, value] of parseCaptionBatch(text, group)) found.set(index, value);
+    group = [];
+    size = 0;
+  };
+  for (const item of items) {
+    // A numeric stage direction cannot safely share the marker namespace.
+    if (/[\[［]\s*[0-9０-９]+\s*[\]］]/.test(item.line)) continue;
+    const cost = new URLSearchParams({ q: item.line }).toString().length + 12;
+    if (cost > 6000) continue;
+    if (size + cost > 6000) await flush();
+    group.push(item);
+    size += cost;
+  }
+  await flush();
+}
+
+async function translateLines(lines, from, to, captions = false) {
   const clean = lines.map((line) => String(line || "").replace(/\s+/g, " ").trim());
   if (!clean.some(Boolean) || from === to) return clean;
   const owned = [];
@@ -987,16 +1055,23 @@ async function translateLines(lines, from, to) {
       translationRequests.set(key, pending);
       owned.push({ key, line, index, pending, resolve });
     }
-    return pending.then((result) => result.text || "", () => "");
+    return pending.then((result) => {
+      if (!captions && result.retrySingle) return translateText(line, from, to).then(value => value.text, () => "");
+      return result.text || "";
+    }, () => "");
   });
   if (owned.length) {
     const found = new Map();
     try {
-      for (const [index, gloss] of await translateIndexed(owned, from, to)) found.set(index, gloss);
-    } catch (_) { /* Missing batch markers use individual requests below. */ }
+      if (captions) await translateCaptionGroups(owned, from, to, found);
+      else for (const [index, gloss] of await translateIndexed(owned, from, to)) found.set(index, gloss);
+    } catch (_) { /* Keep completed groups. Missing lines can be retried. */ }
     await Promise.all(owned.map(async (item) => {
       let result = { text: found.get(item.index) || "", phonetic: "" };
-      try { if (!result.text) result = await fetchTranslation(item.line, from, to); } catch (_) {}
+      if (!result.text && captions) result.retrySingle = true;
+      else if (!result.text) {
+        try { result = await fetchTranslation(item.line, from, to); } catch (_) {}
+      }
       if (translationRequests.get(item.key) === item.pending) {
         if (result.text) cacheSet(item.key, result);
         translationRequests.delete(item.key);

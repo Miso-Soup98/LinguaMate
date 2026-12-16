@@ -62,7 +62,16 @@ test("real Chrome worker imports the shipping backend and reads bundled dictiona
       check(call.ok&&call.result.expression==='電話をかける'&&call.result.translation.includes('打电话'),'Japanese expression matching');
       const rare=await send({type:'LM_LOOKUP',word:'気象衛星',from:'ja',to:'zh-TW',staged:true,context:'気象衛星から見ていきます。'});
       check(rare.ok&&rare.result.translation.includes('氣象衛星'),'Traditional Chinese shard');
-      worker.terminate();document.title='RESULT:'+btoa(JSON.stringify({ok:true,checks:12}));
+      const text='この赤石はエイジャといって―';
+      const native=await send({type:'LM_JA_ANALYZE',text,ruby:[{start:2,end:4,reading:'せきせき'}],to:'zh-CN'});
+      const hint=native.tokens.find(t=>t.surface==='赤石');
+      check(hint?.baseReading==='せきせき','native ruby in worker');
+      const full=await send({type:'LM_LOOKUP',word:'赤石',from:'ja',to:'zh-CN',staged:true,context:text,japanese:hint});
+      check(full.ok&&full.result.japanese.baseReading==='せきせき'&&full.result.pronunciation.speechText==='せきせき','official reading in full card');
+      const added=await send({type:'LM_VOCAB_ADD',item:{word:'赤石',lang:'ja',context:text,japanese:{surface:'赤石',lemma:'赤石',reading:full.result.japanese.reading,baseReading:full.result.japanese.baseReading}}});
+      const backup=await send({type:'LM_DATA_EXPORT'});
+      check(added.ok&&backup.data.vocab.some(entry=>entry.word==='赤石'&&entry.japanese.baseReading==='せきせき'),'official reading in vocabulary');
+      worker.terminate();document.title='RESULT:'+btoa(JSON.stringify({ok:true}));
     }catch(error){document.title='RESULT:'+btoa(JSON.stringify({error:error.stack}));}finally{fetch('/finish');}})();
   </script>`;
   let waiting;

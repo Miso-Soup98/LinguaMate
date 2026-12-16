@@ -44,6 +44,7 @@ test("YouTube Japanese subtitle, lookup, identity, selection, statistics and set
         fixtureMessages.push(structuredClone(message));
         if(message.type==='LM_JA_AUDIO_READINGS')return callback({ok:true,tokens:window.fixtureAudioTokens||null});
         if(message.type==='LM_JA_ANALYZE')return callback({ok:true,tokens:fixtureJapaneseTokens(message.text)});
+        if(message.type==='LM_TRANSLATE_CUES')return callback({ok:true,translations:message.lines.map(line=>'整句译文：'+line)});
         if(message.type==='LM_TRANSLATE'){
           if(window.fixtureHoldTranslation){(window.fixtureTranslationCallbacks||=[]).push(()=>callback({ok:true,result:{text:'整句译文：'+message.text}}));return;}
           return callback(window.fixtureTranslationFailure?{ok:false,error:'fixture offline'}:{ok:true,result:{text:'整句译文：'+message.text}});
@@ -62,10 +63,15 @@ test("YouTube Japanese subtitle, lookup, identity, selection, statistics and set
         handleMessage(message).then(callback,error=>callback({ok:false,error:String(error.message)}));
       }},storage:{sync:area('sync'),local:area('local'),onChanged:{addListener(){}}},contextMenus:{onClicked:{addListener(){}}}};
     `;
-    const expose = "window.fixture={state,ui,ensureUi,renderWords,renderTranscript,renderCurrent,showDict,saveWord,uniqueWords,renderLearnTab,syncWordMarkers,hideDict,updatePhraseQuery,applyStoredState,queueTranslation,editCaption,alignCues,parseEvents,syncToolbar,onTick,loadCaptions};";
+    const expose = "window.fixture={state,ui,ensureUi,renderWords,renderTranscript,renderCurrent,showDict,saveWord,uniqueWords,renderLearnTab,syncWordMarkers,hideDict,updatePhraseQuery,applyStoredState,queueTranslation,editCaption,alignCues,parseEvents,parseCaptions,syncToolbar,onTick,loadCaptions};";
     const content = source("src/content/youtube.js").replace('  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);\n  else boot();', expose);
     const checks = `
       const y=fixture,v=document.querySelector('video');
+      const srv3='<timedtext><head><pen id="1" rb="1"/><pen id="2" rb="2"/><pen id="3" rb="3"/></head><body><p t="20" d="2000">この<s p="1">赤石</s><s p="2">（</s><s p="3">せきせき</s><s p="2">）</s>はエイジャ</p></body></timedtext>';
+      const [annotated]=y.parseCaptions(srv3,{japanese:true});
+      fixtureCheck('YouTube SRV3 retains official ruby pens separately from timed dialogue',annotated.start===20&&annotated.text==='この赤石はエイジャ'&&annotated.ruby[0].start===2&&annotated.ruby[0].reading==='せきせき');
+      const [escaped]=y.parseCaptions('<transcript><text start="1" dur="2">この&lt;ruby&gt;赤石&lt;rt&gt;せきせき&lt;/rt&gt;&lt;/ruby&gt;です</text></transcript>');
+      fixtureCheck('YouTube legacy timedtext can include escaped ruby',escaped.text==='この赤石です'&&escaped.ruby[0].end===4&&escaped.ruby[0].reading==='せきせき');
       Object.defineProperty(v,'currentTime',{value:0.5,writable:true});
       y.state.settings=lmMergeSettings({learningLang:'ja',nativeLang:'zh-CN',japaneseFurigana:'all'});
       y.state.status='ready';y.state.videoId='fixture';y.state.title='Japanese fixture';
@@ -265,17 +271,18 @@ test("YouTube Japanese subtitle, lookup, identity, selection, statistics and set
         if(data)window.postMessage({source:'linguamate-page',requestId:message.requestId,data},'*');
       });
       y.state.settings.showNative=true;v.currentTime=.5;
-      let translationCount=fixtureMessages.filter(m=>m.type==='LM_TRANSLATE').length;
+      const translationMessages=()=>fixtureMessages.filter(m=>m.type==='LM_TRANSLATE'||m.type==='LM_TRANSLATE_CUES');
+      let translationCount=translationMessages().length;
       await y.loadCaptions(true);await settleFixture();
       fixtureCheck('Loading Japanese captions retrieves the entire timed translation track',trackRequests.length===2&&trackRequests[1].tlang==='zh-Hans'&&y.state.nativeCues[1].text==='第二条完整译文。');
       fixtureCheck('Translated track arrival preserves the existing source word container',y.ui.panelBody.querySelector('.lm-cue-learning')===sourceAnchorBeforeTranslation);
-      fixtureCheck('A successful timed track requires no separate network translation for every caption',fixtureMessages.filter(m=>m.type==='LM_TRANSLATE').length===translationCount&&y.ui.nativeLine.textContent==='第一条完整译文。');
+      fixtureCheck('A successful timed track requires no separate network translation for every caption',translationMessages().length===translationCount&&y.ui.nativeLine.textContent==='第一条完整译文。');
       missingTranslationTrack=true;
       await y.loadCaptions(true);await settleFixture();
       fixtureCheck('A temporarily missing translation track retains the previously usable captions',y.state.nativeTrackLoading===false&&y.state.nativeCues[0].text==='第一条完整译文。'&&y.ui.panelBody.querySelector('.lm-cue-learning')===sourceAnchorBeforeTranslation);
       changedSource=true;
       await y.loadCaptions(true);await settleFixture();
-      fixtureCheck('A missing timed track for new source cues falls back to sentence translation',y.state.nativeTrackLoading===false&&y.state.nativeCues[0].text==='整句译文：新しい字幕です。'&&fixtureMessages.filter(m=>m.type==='LM_TRANSLATE').length>translationCount);
+      fixtureCheck('A missing timed track for new source cues falls back to a single sentence batch',y.state.nativeTrackLoading===false&&y.state.nativeCues[0].text==='整句译文：新しい字幕です。'&&translationMessages().length===translationCount+1&&translationMessages().at(-1).lines.length===2);
       y.state.settings.learningLang='en';
       await y.loadCaptions(true);await settleFixture();
       fixtureCheck('A Japanese-only track keeps Japanese lookup and tokenization under an English preference',
@@ -284,7 +291,7 @@ test("YouTube Japanese subtitle, lookup, identity, selection, statistics and set
         y.ui.panelBody.querySelector('.lm-caption-notice').textContent.includes('当前使用日语字幕')&&y.state.settings.learningLang==='en');
     `;
     const finish = `(async()=>{try{${checks}\n document.title='LM_JA_YT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:true,checks:fixtureChecks}))));}catch(error){document.title='LM_JA_YT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:false,error:error.stack,checks:fixtureChecks}))));}})();`;
-    const scripts = [bridge, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session"].map((name) => source(`src/shared/${name}.js`)), content, finish];
+    const scripts = [bridge, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "transcript-window"].map((name) => source(`src/shared/${name}.js`)), content, finish];
     const html = `<!doctype html><meta charset="utf-8"><title>pending</title><style>body{margin:0;background:#111}video{display:block;width:800px;height:450px}${source("src/content/youtube.css")}</style><div class="html5-video-player"><video></video></div>${scripts.map((script) => `<script>${script.replace(/<\/script/gi, "<\\/script")}</script>`).join("")}`;
     const file = path.join(directory, "japanese.html");
     fs.writeFileSync(file, html, "utf8");

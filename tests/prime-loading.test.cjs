@@ -22,7 +22,7 @@ test('unknown subtitles and prefetched scenes cannot displace an established Pri
 test('duplicate Prime tracks retain translated rows and do not restart translation', async () => {
   const h = primeHarness({ deferredTranslation: true });
   h.prime.applyTrack(track, 'en');
-  h.pendingTranslations[0].callback({ok:true,result:{text:'[0] 第一行\n[1] 第二行'}});
+  h.pendingTranslations[0].callback({ok:true,translations:['第一行','第二行']});
   await h.flush();
   const native = h.prime.ui.cueRows[0].querySelector('.lm-cue-native');
   const token = h.prime.state.token;
@@ -48,18 +48,20 @@ test('Prime translation starts near playback, reprioritizes after a seek, and up
   untouched.querySelector = (...args) => { reads++; return query(...args); };
   const pending = h.prime.translateCues(h.prime.state.cues, h.prime.state.token);
   assert.equal(h.pendingTranslations.length, 2, 'two workers bound simultaneous translation requests');
-  assert.match(h.pendingTranslations[0].message.text, /^\[90\]/);
-  assert.match(h.pendingTranslations[1].message.text, /^\[120\]/);
+  assert.equal(h.pendingTranslations[0].message.type, 'LM_TRANSLATE_CUES');
+  assert.equal(h.pendingTranslations[0].message.lines.length, 30);
+  assert.match(h.pendingTranslations[0].message.lines[0], /^Sentence 90 /);
+  assert.match(h.pendingTranslations[1].message.lines[0], /^Sentence 120 /);
   h.video.currentTime = 61;
   h.prime.renderCurrent();
-  h.pendingTranslations[0].callback({ok:true,result:{text:'［90］ 完整译文'}});
+  h.pendingTranslations[0].callback({ok:true,translations:Array(30).fill('完整译文')});
   await h.flush();
   assert.equal(h.prime.state.native[90], '完整译文');
-  assert.match(h.pendingTranslations[2].message.text, /^\[30\]/, 'next work reflects the new playback position');
+  assert.match(h.pendingTranslations[2].message.lines[0], /^Sentence 30 /, 'next work reflects the new playback position');
   assert.equal(reads, 0, 'translation does not walk every unrelated transcript row');
   h.prime.state.token += 1;
-  h.pendingTranslations[1].callback({ok:true,result:{text:'[120] obsolete'}});
-  h.pendingTranslations[2].callback({ok:true,result:{text:'[30] obsolete'}});
+  h.pendingTranslations[1].callback({ok:true,translations:Array(30).fill('obsolete')});
+  h.pendingTranslations[2].callback({ok:true,translations:Array(30).fill('obsolete')});
   await pending;
   assert.equal(h.prime.state.native[120], '');
   assert.equal(h.prime.state.native[30], '');
@@ -71,9 +73,43 @@ test('calling the same Prime translation task twice shares pending work', async 
   const first = h.prime.translateCues(h.prime.state.cues, h.prime.state.token);
   const second = h.prime.translateCues(h.prime.state.cues, h.prime.state.token);
   assert.equal(h.pendingTranslations.length, 1);
-  h.pendingTranslations[0].callback({ok:true,result:{text:'[0] result'}});
+  h.pendingTranslations[0].callback({ok:true,translations:['result','second']});
   await Promise.all([first, second]);
   assert.equal(h.prime.state.native[0], 'result');
+});
+
+test('a partial Prime batch exposes the good rows immediately and repairs only the missing translations', async () => {
+  const h = primeHarness({ deferredTranslation: true });
+  h.cues(4);
+  h.prime.state.native[1] = '已翻译';
+  const task = h.prime.translateCues(h.prime.state.cues, h.prime.state.token);
+  assert.equal(h.pendingTranslations[0].message.lines.length, 3);
+  h.pendingTranslations[0].callback({ok:true,translations:['第一句','','第四句']});
+  await h.flush();
+  assert.deepEqual(Array.from(h.prime.state.native), ['第一句','已翻译','','第四句']);
+  assert.equal(h.pendingTranslations.length, 2);
+  assert.equal(h.pendingTranslations[1].message.text, 'Sentence 2 with words');
+  h.pendingTranslations[1].callback({ok:true,result:{text:'第三句'}});
+  await task;
+  assert.deepEqual(Array.from(h.prime.state.native), ['第一句','已翻译','第三句','第四句']);
+});
+
+test('a provider outage pauses Prime whole-track work rather than retrying every line', async () => {
+  const h = primeHarness({ deferredTranslation: true });
+  h.cues(120);
+  const task = h.prime.translateCues(h.prime.state.cues, h.prime.state.token);
+  for (let i=0; i<6; i++) {
+    h.pendingTranslations[i].callback({ok:false});
+    await h.flush();
+  }
+  await task;
+  assert.equal(h.pendingTranslations.length, 6, 'two batches and two single retries per worker');
+  assert.ok(h.prime.state.translationTask.retryAt > Date.now());
+  h.prime.renderCurrent();
+  assert.equal(h.pendingTranslations.length, 6);
+  h.prime.state.translationTask.retryAt = Date.now() - 1;
+  h.prime.renderCurrent();
+  assert.equal(h.pendingTranslations.length, 8);
 });
 
 function hookHarness(fetch) {

@@ -8,6 +8,16 @@ Study with bilingual subtitles, look up words, save lines and practise English o
 
 ## 中文
 
+### 1.19.0 更新
+
+- **悬停看简释，点击看详情**。英语和日语的简卡支持朗读和收藏。点击单词或「详细释义」可查看原句、义项和例句。日语词典缺少译文时，先显示本地读音，再补上原词直译。
+- **提前识别搭配**。字幕显示时就在本地匹配常见表达，例如 `took care of` 和「薬を飲んだ」。悬停在其中一个词上即可看到搭配，点击搭配可整组查询和收藏。搭配的本地中文提示取决于词库覆盖范围。
+- **词义和原句分开缓存**。不同句子可以复用同一词的基础释义，当前句的搭配、例句和译文单独处理。日语会区分词形和读音。
+- **整句分批翻译**。优先处理播放位置附近的缺失译文。语伴核对每批的行号，无法对齐时单独重试，避免把译文放到相邻行。
+- **长字幕按需显示**。两个平台只在可见区域和附近展开完整的字幕行。跳转、查找原文和回到当前句时再载入对应部分。
+
+**日语读音**优先使用字幕自带的结构化注音。例如「この赤石はエイジャといって―」中的「せきせき」应显示在「赤石」上方，正文只保留「赤石」。若 Prime 先提供混有假名的正文，稍后才提供注音，语伴会在同一时间段核对原文，匹配后再修正并更新译文。纯文本里没有注音标记时，语伴根据本地词典和上下文判断，例如「わたくしの館」读「やかた」，「図書館」读「としょかん」。专有名词和作品特有的读法仍可能需要对照原声。
+
 ### 安装与更新
 
 需要 Chrome 116 或更新版本。直接下载 ZIP 即可，无需安装 Git 或注册 GitHub 账号。
@@ -24,8 +34,8 @@ Study with bilingual subtitles, look up words, save lines and practise English o
 | 操作 | YouTube | Prime Video |
 | --- | --- | --- |
 | 开始学习 | 播放有字幕的视频。没有读到正文时，可切换一次播放器的 CC | 在 Prime 播放器里打开与学习语言一致的字幕 |
-| 查看译文 | 优先读取母语字幕或平台翻译轨，缺失的行再单独翻译 | 根据读取到的学习语言字幕逐句翻译，优先处理当前播放位置附近的内容 |
-| 回到正在播放的句子 | 在侧栏点击「回到当前字幕」 | 向上滚动暂停自动跟随，点击「继续跟随」恢复 |
+| 查看译文 | 优先读取母语字幕或平台翻译轨，再分批补译缺失的行 | 分批翻译已读取的字幕，优先处理当前播放位置附近的内容 |
+| 回到正在播放的句子 | 在侧栏点击「回到当前字幕」 | 手动浏览完整字幕时暂停跟随，点击「继续跟随」恢复 |
 | 给侧栏留出空间 | 全屏时在右侧分栏，进出全屏保留字幕列表位置 | 窗口和全屏模式下，画面按原比例缩放到左侧。点击「收起」恢复原宽，点击「语伴」重新展开 |
 
 点击字幕行的时间戳可跳转播放。按 **A / S / D** 分别跳到上一句、重播当前句、跳到下一句，按住可暂停预览，松开继续。打开「逐句暂停」可在每句结束时停下。打开「听写模式」后，画面上的字幕默认隐藏，悬停时显示。
@@ -59,12 +69,12 @@ Study with bilingual subtitles, look up words, save lines and practise English o
 
 ### 单词卡和日语学习
 
-**1.18.0 的日语词卡**支持简体和繁体中文。在「母语 / 译文」中选择中文后，查「岩石」会直接显示「岩石；岩」。查词时不再把孤立的英文 `rock` 交给机器翻译，英文原义仍可展开核对。
+**日语词卡**支持简体和繁体中文。在「母语 / 译文」中选择中文后，查「岩石」会直接显示「岩石；岩」。查词时不再把孤立的英文 `rock` 交给机器翻译，英文原义仍可展开核对。
 
 - **本地释义**按日语词形、读音、词性和词典义项匹配。简体和繁体词库各有 216,872 个词条、250,839 条义项，来自 [Tomoshi (Y1Z)](https://github.com/tomoshi-app/tomoshi-dict-data) 基于 JMdict 制作的中文数据。词库制作使用了语言模型，释义可能有误。缺少对应中文首义时，语伴直接请求日语原词的中文翻译。未对齐的英文释义单独标注。
 - **本句搭配**会检查当前词前面的日语和活用后的辞书形。例如「電話をかけた」中的「かけた」会提示「打电话」。点「查搭配」可查看整个表达并单独收藏。译文中与某个义项一致的用词只作参考，专名、俚语和多义词仍可能误判。
-- **连续查词**时，已缓存的完整词卡可立即切换。语伴只为当前句和下一句各预查最多 3 个词。已有简短释义时悬停约 100 毫秒展开，其余新词约 200 毫秒。日译中预查在本地完成，词卡优先复用同一句已载入的字幕译文。
-- 在字幕中悬停查词，点击可立即查询。刚查过的词会按语言、原句和词形缓存。卡片可对照原句和多个词典义项，也可在卡片底部查询整段表达或校正查询文字。
+- **连续查词**时，命中词卡缓存可立即切换。语伴只为当前句和下一句各预查最多 3 个词。画面字幕已有预查释义时悬停约 100 毫秒展开，其余新词约 200 毫秒。侧栏的等待时间更短。日译中预查在本地完成，词卡优先复用同一句已载入的字幕译文。
+- 在详细词卡中对照原句和多个词典义项，也可在卡片底部查询整段表达或校正查询文字。
 - **英语**支持查看原形、音标、美式或英式发音、词性与词典例句。可翻译例句，或打开 Cambridge 和 Wiktionary 核对。
 - **日语分词与活用**在本机处理。可以查看「食べませんでした」对应的辞书形「食べる」，在词组与组成部分之间切换，或在一行内划选词组后点击「查询所选内容」。卡片提供 Jisho 和 Weblio 入口。
 - **假名**可设为全部显示、仅未掌握、悬停时显示或关闭。语伴结合邻近词和活用判断读音，例如「すり減った後に」的「後」读作「あと」。有明确词典依据时，还会校验动词、形容词的原形与活用读音，例如「預けました」读作「あずけました」。专名、同形异读词及自动字幕仍需结合原声核对。
@@ -94,6 +104,16 @@ Study with bilingual subtitles, look up words, save lines and practise English o
 
 ## English
 
+### What's new in 1.19.0
+
+- **Hover for a short definition, click for details.** English and Japanese hover cards offer pronunciation and saving. Click the word or **详细释义** to compare meanings and examples. Japanese readings can appear while a missing translation loads.
+- **Spot common expressions.** LinguaMate matches phrases such as `took care of` and 「薬を飲んだ」 locally while rendering the line. Click a match to look up or save the whole phrase. Local Chinese hints depend on dictionary coverage.
+- **Reuse word meanings across lines.** The cache keeps basic definitions separate from sentence translations and contextual expressions. Japanese lookups distinguish word forms and readings.
+- **Translate missing lines in batches.** Nearby lines get priority. LinguaMate checks line markers and retries uncertain matches individually to keep translations aligned.
+- **Browse long transcripts.** Both players render detailed rows near the viewport and load other sections when you scroll, search the source text or jump to a line.
+
+**Japanese readings** use the track's own furigana when available. In 「この赤石はエイジャといって―」, the reading 「せきせき」 belongs above 「赤石」. If Prime provides a structured reading after a line has loaded, LinguaMate checks the text and timing before repairing any duplicated kana and updating the translation. For plain text, local dictionary and context rules distinguish readings such as 「館」 in 「わたくしの館」 (やかた) and 「図書館」 (としょかん). Names and story-specific readings can still require checking against the audio.
+
 ### Install and update
 
 Use Chrome 116 or later. You can install from a ZIP without Git or a GitHub account.
@@ -110,8 +130,8 @@ Use Chrome 116 or later. You can install from a ZIP without Git or a GitHub acco
 | Action | YouTube | Prime Video |
 | --- | --- | --- |
 | Get started | Play a captioned video. If the track is empty, try toggling CC | Turn on Prime's subtitles in your learning language |
-| Read translations | LinguaMate prefers a native-language track, then YouTube's translated track. It translates missing lines individually | LinguaMate translates the selected subtitles one line at a time, prioritising those near playback |
-| Find the current line | Click **回到当前字幕** in the transcript | Scroll up to pause following, then click **继续跟随** to resume |
+| Read translations | LinguaMate prefers a native-language track, then YouTube's translated track. It fills gaps in batches | LinguaMate batches the selected subtitles, prioritising lines near playback |
+| Find the current line | Click **回到当前字幕** in the transcript | Scroll through a complete transcript to pause following, then click **继续跟随** to resume |
 | Make room for the transcript | Fullscreen reserves a right column and preserves your place when you exit | Windowed and fullscreen playback both fit the picture to the left at its original aspect ratio. Click **收起** to restore full width and **语伴** to reopen the panel |
 
 Click a timestamp to play from that line. Press **A / S / D** for the previous line, replay or the next line. Hold to pause and preview, then release to play. Enable auto-pause to stop at the end of each line. In listening mode, hover over the on-screen subtitles to reveal them.
@@ -145,12 +165,12 @@ Click **字幕** to stop and return to the transcript, or press **Esc** to stop 
 
 ### Word cards and Japanese study
 
-**Japanese cards in 1.18.0** support Simplified and Traditional Chinese. For example, 「岩石」 displays 「岩石；岩」. The card no longer sends the isolated English word `rock` for machine translation. You can still expand the English gloss to check the original.
+**Japanese cards** support Simplified and Traditional Chinese. For example, 「岩石」 displays 「岩石；岩」. The card no longer sends the isolated English word `rock` for machine translation. You can still expand the English gloss to check the original.
 
 - **Local Chinese meanings** match the Japanese dictionary form, reading, part of speech and sense. LinguaMate includes 216,872 entries and 250,839 senses per locale from [Tomoshi (Y1Z)](https://github.com/tomoshi-app/tomoshi-dict-data), derived from JMdict. The translations were created with language-model assistance and can contain errors. When the first sense lacks a Chinese match, LinguaMate requests a direct translation of the original Japanese. Unmatched English definitions stay labelled separately.
 - **Expressions in context** combine adjacent Japanese words with the dictionary form. For example, 「かけた」 in 「電話をかけた」 shows 「打电话」. Use **查搭配** to look up and save the whole expression. Wording shared with a translated subtitle is only a hint. Names, slang and ambiguous words may still be misinterpreted.
-- **Faster switching** shows cached cards immediately. Previews cover at most three words each from the current line and the next one. Hover for about 100 ms with a preview or 200 ms for a new word. Japanese-to-Chinese previews run locally. Cards reuse the matching subtitle translation when available.
-- Hover to look up a word or click for immediate lookup. Recent lookups are cached by language, sentence and word form. Compare dictionary senses with the original line, or edit the query to look up a longer phrase.
+- **Faster switching** shows cached cards immediately. Previews cover at most three words each from the current line and the next one. On the video, hover for about 100 ms with a preview or 200 ms for a new word. The sidebar uses a shorter delay. Japanese-to-Chinese previews run locally. Cards reuse the matching subtitle translation when available.
+- In the full card, compare dictionary senses with the original line or edit the query to look up a longer phrase.
 - **English cards** include available base forms, IPA, American or British pronunciation, parts of speech and examples. Translate an example or check Cambridge and Wiktionary.
 - **Japanese analysis** runs locally. Inspect the dictionary form of an inflection such as 「食べませんでした」 → 「食べる」, switch between a group and its parts, or select a phrase within one line. Cards link to Jisho and Weblio.
 - **Furigana** can appear on all words, unmastered words only, on hover or never. Nearby words help resolve readings such as 「後」 → 「あと」 in 「すり減った後に」. Dictionary checks also cover written verbs and adjectives and their inflected forms. Names, ambiguous readings and automatic captions can still need checking against the audio.

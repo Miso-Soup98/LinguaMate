@@ -88,6 +88,27 @@ var lmWordCard = (() => {
     if (!matches.length || matches.some(match => match.index !== matches[0].index)) return null;
     return matches.sort((a, b) => b.term.length - a.term.length)[0];
   }
+  function relatedHtml(data) {
+    const hint = data.related;
+    if (!hint || hint.form === data.expression || hint.form === data.word) return "";
+    return `<button type="button" class="lm-chip lm-related" title="查看和收藏整个搭配"><b>搭配 · ${escape(hint.form)}</b>${hint.text ? "　" + escape(hint.text) : ""}</button>`;
+  }
+
+  function mini(data, ja, accent) {
+    const kana = ja?.baseReading || ja?.reading;
+    const pitch = (data.pronunciation?.pitch || []).map(n => "[" + n + "]").join(" ");
+    const phonetic = kana || (accent === "uk" ? data.phoneticUk : data.phoneticUs) || data.phonetic;
+    return `<div class="lm-mini-head${ja ? " lm-ja-pronunciation" : ""}">
+      <div><div class="lm-dict-word">${escape(data.word)}</div>
+      ${phonetic ? `<div class="lm-dict-phonetic">${escape(phonetic)} ${escape(pitch)}</div>` : ""}</div>
+      <button class="lm-chip" type="button" data-accent="${ja ? "read" : accent === "uk" ? "uk" : "us"}" aria-label="朗读单词">朗读</button>
+      ${ja ? '<span class="lm-ja-audio-status" aria-live="polite"></span>' : ""}</div>
+      <div class="lm-dict-trans">${escape(data.translation || "暂无简释，可查看完整词卡")}</div>
+      ${relatedHtml(data)}
+      <div class="lm-mini-actions"><button class="lm-dict-save" type="button">加入生词本</button>
+      <button type="button" class="lm-chip lm-open-full">详细释义 ›</button></div>`;
+  }
+
   function html(data, context, from) {
     const japanese = /^ja(?:-|$)/i.test(from);
     const headword = data.dictionaryHeadword || data.word;
@@ -101,6 +122,7 @@ var lmWordCard = (() => {
         ${context ? '<div class="lm-context-translation" aria-live="polite">正在翻译原句…</div><button type="button" class="lm-card-retry" hidden>重试原句翻译</button><div class="lm-card-muted lm-context-source">整句机器翻译，供判断语境。</div>' : ""}
       </section>
       <section class="lm-card-context-senses" hidden></section>
+      ${relatedHtml(data)}
       ${data.expression ? `<button type="button" class="lm-card-expression">查搭配「${escape(data.expression)}」</button>` : ""}
       ${(data.englishForms || []).length ? `<div class="lm-card-forms">词典原形参考：${data.englishForms.map((form) => `${escape(form.surface)} → ${escape(form.lemma)}`).join("；")}</div>` : ""}
       <div class="lm-card-label lm-senses-title"></div><div class="lm-card-senses"></div>
@@ -114,14 +136,20 @@ var lmWordCard = (() => {
       <form class="lm-card-query"><label>查完整词组／校正查询<input aria-label="查完整词组或校正查询" maxlength="200" value="${escape(data.word)}"></label><button type="submit">查询</button></form>
     </section>`;
   }
-  function bind(container, { data, context = "", contextTranslation = "", from, to, send, isCurrent = () => true, onSaveMeaning, onQuery, onResize: reposition = () => {} }) {
-    const root = container.querySelector(".lm-word-card");
+  function bind(container, { data, brief = false, context = "", contextTranslation = "", from, to, send, isCurrent = () => true, onSaveMeaning, onQuery, onResize: reposition = () => {} }) {
+    const root = container.querySelector(brief ? ".lm-mini-head" : ".lm-word-card");
     if (!root) return;
     const alive = () => root.isConnected && container.contains(root) && isCurrent();
     // Both players position the finished card just after bind(). Measuring
     // each section during the initial render forces repeated synchronous layout.
     let mounting = true;
     const onResize = () => { if (!mounting && alive()) reposition(); };
+    const glossRetry = root.querySelector(".lm-card-gloss-retry");
+    if (brief) {
+      if (data.directWord) data.wordTranslation = translateDirectWord();
+      mounting = false;
+      return;
+    }
     const items = flatten(data);
     const japaneseChinese = /^ja(?:-|$)/i.test(from) && /^zh(?:-|$)/i.test(to);
     // An English cache entry such as rock → 摇滚 must never overwrite 岩石.
@@ -135,7 +163,6 @@ var lmWordCard = (() => {
     const meanings = root.querySelector(".lm-card-senses");
     const more = root.querySelector(".lm-card-more");
     const glossStatus = root.querySelector(".lm-card-gloss-status");
-    const glossRetry = root.querySelector(".lm-card-gloss-retry");
     const choiceStatus = root.querySelector(".lm-card-choice-status");
     const contextOutput = root.querySelector(".lm-context-translation");
     const contextRetry = root.querySelector(".lm-card-retry");
@@ -191,7 +218,7 @@ var lmWordCard = (() => {
       const summary = container.querySelector(".lm-dict-trans");
       const cached = remembered("ja", to, data.directWord);
       if (summary) summary.textContent = cached || "正在直译日语原词…";
-      glossRetry.hidden = true;
+      if (glossRetry) glossRetry.hidden = true;
       let text = cached;
       if (!text) {
         try {
@@ -202,7 +229,7 @@ var lmWordCard = (() => {
       if (alive()) {
         data.translation = text;
         if (summary) summary.textContent = text || "原词直译暂不可用";
-        glossRetry.hidden = Boolean(text);
+        if (glossRetry) glossRetry.hidden = Boolean(text);
         onResize();
       }
       return text;
@@ -333,5 +360,6 @@ var lmWordCard = (() => {
     mounting = false;
     return { get items() { return items; } };
   }
-  return { html, bind, flatten, highlight, contextMatches, chineseMatch, invalidateContext };
+  return { html, mini, bind, flatten, highlight, contextMatches, chineseMatch, invalidateContext,
+    cachedEnglishGloss: (to, definition) => remembered("en", to, definition) };
 })();

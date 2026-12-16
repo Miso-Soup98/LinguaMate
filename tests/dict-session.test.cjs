@@ -11,6 +11,23 @@ function harness() {
   return { ...context, advance(ms) { now += ms; } };
 }
 const query = { word: 'bank', from: 'en', to: 'zh-CN', context: 'They sat on the river bank.', staged: true };
+
+test('local phrase hints link inflected words, respect punctuation and use the current language', () => {
+  const phrases = harness().lmSubtitlePhrases;
+  function link(gap) {
+    const words = ['took', 'care', 'of'].map(word => ({dataset: {word}}));
+    words[0].nextSibling = {nodeType: 3, textContent: gap, nextSibling: words[1]};
+    words[1].nextSibling = {nodeType: 3, textContent: ' ', nextSibling: words[2]};
+    phrases.link({querySelectorAll: () => words}, 'en-US');
+    return words;
+  }
+  for (const word of link(' ')) {
+    assert.equal(phrases.get(word, query).form, 'take care of');
+    assert.match(phrases.get(word, {...query, to: 'zh-TW'}).text, /照顧/);
+    assert.equal(phrases.get(word, {...query, to: 'de'}).text, '');
+  }
+  assert.equal(phrases.get(link(', ')[0], query), null);
+});
 const response = () => ({ ok: true, result: { word: 'bank', translation: '岸', entries: [{ items: [{ definition: 'edge of a river' }] }] } });
 
 test('returning to a pending word shares work and cached cards have independent mutable data', async () => {
@@ -28,14 +45,36 @@ test('returning to a pending word shares work and cached cards have independent 
   assert.equal(calls, 1);
 });
 
-test('context, language, phrase selection and Japanese reading separate lookup identities', async () => {
+test('English lexical data is reusable while context, language, phrases and Japanese readings stay separate', async () => {
   let calls = 0;
   const session = harness().lmCreateDictSession(async () => { calls++; return response(); });
   for (const q of [query, { ...query, context: 'Deposit money in a bank.' }, { ...query, from: 'de' },
     { ...query, to: 'en' }, { ...query, isPhrase: true },
     { ...query, word: '人気', from: 'ja', japanese: { reading: 'にんき' } },
     { ...query, word: '人気', from: 'ja', japanese: { reading: 'ひとけ' } }]) await session.lookup(q);
-  assert.equal(calls, 7);
+  assert.equal(calls, 6);
+  assert.equal(session.peek(query).result.context, query.context);
+  assert.equal(session.peek({ ...query, context: 'A new sentence' }).result.context, 'A new sentence');
+  assert.equal(session.peek({ ...query, word: '人気', from: 'ja', japanese: { reading: 'にんき' }, context: '新しい人気' }), null);
+});
+
+test('mini dictionaries share words across sentences without sharing the previous phrase or substituting for a full card', async () => {
+  let calls = 0;
+  const session = harness().lmCreateDictSession(async (_type, q) => {
+    calls++;
+    return { ok: true, result: { word: q.word, japanese: q.japanese, translation: '喝' } };
+  });
+  const a = { from: 'ja', to: 'zh-CN', brief: true, staged: true, word: '飲んだ', context: '水を飲んだ',
+    japanese: { surface: '飲んだ', lemma: '飲む', pos: '動詞', baseReading: 'のむ', start: 2, expressionHint: { text: '喝水' } } };
+  const b = { ...a, context: '朝に薬を飲んだ', japanese: { ...a.japanese, start: 4, expressionHint: { text: '服药' } } };
+  await session.lookup(a);
+  const result = (await session.lookup(b)).result;
+  assert.equal(calls, 1);
+  assert.equal(result.context, b.context);
+  assert.equal(result.japanese.start, 4);
+  assert.equal(result.japanese.expressionHint.text, '服药');
+  assert.equal(session.peek({ ...a, brief: false }), null);
+  assert.equal(session.peek({ ...b, japanese: { ...b.japanese, baseReading: '別' } }), null);
 });
 
 test('failed or empty lookups can retry, successful entries expire and the LRU is bounded', async () => {

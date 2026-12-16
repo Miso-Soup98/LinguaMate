@@ -17,7 +17,7 @@ function harness() {
     lmWordCard: { invalidateContext: (...args) => invalidated.push(args) },
     lmSendMessage: (type, message) => { requests.push({ type, ...message }); return new Promise(resolve => pending.push(resolve)); }
   });
-  const code = source('src/content/youtube.js').replace('  else boot();', '  else boot();\n globalThis.fixture={state,parseEvents,alignCues,queueTranslation,currentIndex,installNativeTranslations};');
+  const code = source('src/content/youtube.js').replace('  else boot();', '  else boot();\n globalThis.fixture={state,parseEvents,alignCues,queueTranslation,queueUpcomingTranslations,currentIndex,installNativeTranslations};');
   vm.runInContext(code, context);
   return { ...context.fixture, requests, pending, invalidated };
 }
@@ -167,6 +167,55 @@ test('translation queue caps requests, deduplicates and ignores a previous langu
   await settle();
   assert.equal(h.state.nativeCues.length, 0);
   assert.equal(h.requests.length, 3, 'stale queued work is discarded before sending');
+});
+
+test('YouTube fills a bounded window and retries only missing batch lines without touching timed captions', async () => {
+  const h = harness();
+  h.state.directTranslation = true;
+  h.state.settings.learningLang = 'en';
+  h.state.cues = Array.from({length:40}, (_, i) => ({start:i*1000, end:i*1000+900, text:'Sentence ' + i}));
+  h.state.activeIndex = 18;
+  h.state.nativeCues[20] = {text:'已有轨道译文'};
+  h.queueUpcomingTranslations(18);
+  h.queueUpcomingTranslations(18);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].type, 'LM_TRANSLATE_CUES');
+  assert.equal(h.requests[0].from, 'en');
+  assert.deepEqual(plain(h.requests[0].lines), h.state.cues.slice(18,30).map(c => c.text).filter(text => text !== 'Sentence 20'));
+  h.pending[0]({ok:true, translations:h.requests[0].lines.map(text => text === 'Sentence 19' ? '' : '译 ' + text)});
+  await settle();
+  assert.equal(h.state.nativeCues[18].text, '译 Sentence 18');
+  assert.equal(h.state.nativeCues[20].text, '已有轨道译文');
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].type, 'LM_TRANSLATE');
+  assert.equal(h.requests[1].text, 'Sentence 19');
+  h.pending[1]({ok:true,result:{text:'补译完成'}});
+  await settle();
+  h.queueUpcomingTranslations(19);
+  assert.equal(h.state.nativeCues[19].text, '补译完成');
+  assert.equal(h.requests.length, 2, 'one tick does not enqueue another trailing sentence');
+});
+
+test('a corrected cue, refreshed cue or new video cannot inherit a delayed YouTube batch', async () => {
+  const h = harness();
+  h.state.directTranslation = true;
+  h.state.cues = Array.from({length:4}, (_, i) => ({start:i*1000, end:i*1000+900, text:'台詞' + i}));
+  h.queueUpcomingTranslations(0);
+  h.state.cues[0].text = '校正後';
+  h.queueTranslation(1, true);
+  assert.equal(h.requests[1].refresh, true);
+  h.pending[1]({ok:true,result:{text:'手动重译'}});
+  h.pending[0]({ok:true, translations:['原文0','原文1','原文2','原文3']});
+  await settle();
+  assert.equal(h.state.nativeCues[0], undefined);
+  assert.equal(h.state.nativeCues[1].text, '手动重译');
+  assert.equal(h.state.nativeCues[2].text, '原文2');
+  h.state.nativeCues = [];
+  h.queueUpcomingTranslations(2);
+  h.state.loadGen++;
+  h.pending[2]({ok:true, translations:['过期','过期']});
+  await settle();
+  assert.equal(h.state.nativeCues.length, 0);
 });
 
 test('failed translation does not loop and explicit retry can recover', async () => {

@@ -17,32 +17,36 @@ var lmJapaneseClient = (() => {
     while (activeJobs < 4 && jobs.length) {
       const job = jobs.shift();
       activeJobs += 1;
-      Promise.resolve().then(() => lmSendMessage("LM_JA_ANALYZE", { text: job.input }, 30000)).then(job.resolve, job.reject).finally(() => { activeJobs -= 1; drain(); });
+      Promise.resolve().then(() => lmSendMessage("LM_JA_ANALYZE", { text: job.input,
+        ...(job.ruby?.length ? { ruby: job.ruby } : {}), ...(job.to ? { to: job.to } : {}) }, 30000))
+        .then(job.resolve, job.reject).finally(() => { activeJobs -= 1; drain(); });
     }
   }
 
-  function analyze(text, priority = true) {
+  const analysisKey = (input, ruby, to) => JSON.stringify([input, ruby || null, to || ""]);
+  function analyze(text, priority = true, ruby = null, to = "") {
     const input = String(text || "");
     if (!input) return Promise.resolve([]);
-    if (cache.has(input)) return Promise.resolve(cache.get(input));
-    if (inflight.has(input)) {
-      if (priority) { const queued = jobs.find((job) => job.input === input); if (queued) queued.priority = true; }
-      return inflight.get(input);
+    const key = analysisKey(input, ruby, to);
+    if (cache.has(key)) return Promise.resolve(cache.get(key));
+    if (inflight.has(key)) {
+      if (priority) { const queued = jobs.find((job) => job.key === key); if (queued) queued.priority = true; }
+      return inflight.get(key);
     }
-    const request = new Promise((resolve, reject) => { jobs.push({ input, priority, resolve, reject }); drain(); }).then((response) => {
+    const request = new Promise((resolve, reject) => { jobs.push({ key, input, priority, ruby, to, resolve, reject }); drain(); }).then((response) => {
       if (!response?.ok || !Array.isArray(response.tokens)) throw new Error(response?.error || "日语分析暂不可用");
       const tokens = response.tokens;
       if (tokens.map((token) => token.surface || token.text || "").join("") !== input) throw new Error("日语分析结果不完整");
-      cache.set(input, tokens);
+      cache.set(key, tokens);
       if (cache.size > 400) cache.delete(cache.keys().next().value);
       return tokens;
-    }).finally(() => inflight.delete(input));
-    inflight.set(input, request);
+    }).finally(() => inflight.delete(key));
+    inflight.set(key, request);
     return request;
   }
 
   function deferUntilVisible(target, entry, start) {
-    if (entry.options.audioTokens || typeof IntersectionObserver !== "function" || !target.matches(".lm-cue-learning, .lm-cue-native") || target.closest(".lm-cue.active") || cache.has(entry.input)) {
+    if (entry.options.audioTokens || typeof IntersectionObserver !== "function" || !target.matches(".lm-cue-learning, .lm-cue-native") || target.closest(".lm-cue.active") || cache.has(entry.analysisKey)) {
       start(true);
       return;
     }
@@ -106,9 +110,10 @@ var lmJapaneseClient = (() => {
   }
 
   function busy(target) {
-    if (target.querySelector(".lm-word:hover")) return true;
+    // Keep the active word stable even when the pointer moves into its card.
+    // An open card must not block readings for every other subtitle.
+    if (target.querySelector(".lm-word:hover") || target.querySelector(".lm-word-active")) return true;
     const document = target.ownerDocument;
-    if (Array.from(document.querySelectorAll?.(".lm-dict") || []).some((card) => !card.classList.contains("lm-hidden"))) return true;
     const selection = document.getSelection?.();
     return !!(selection && !selection.isCollapsed && (target.contains(selection.anchorNode) || target.contains(selection.focusNode)));
   }
@@ -129,7 +134,8 @@ var lmJapaneseClient = (() => {
   function render(target, text, options = {}) {
     const input = String(text || "");
     if (!isJapanese(options.lang || "ja")) { invalidate(target); return Promise.resolve([]); }
-    const key = JSON.stringify([input, options.lang || "ja", options.furigana || "unknown"]);
+    const cacheKey = analysisKey(input, options.ruby, options.to);
+    const key = JSON.stringify([cacheKey, options.lang || "ja", options.furigana || "unknown"]);
     const previous = targets.get(target);
     if (previous?.key === key && previous.options.audioTokens === options.audioTokens) {
       previous.options = options;
@@ -137,18 +143,21 @@ var lmJapaneseClient = (() => {
       return previous.promise;
     }
     invalidate(target);
-    const entry = { key, input, options, tokens: options.audioTokens || cache.get(input) || fallback(input), promise: null };
+    const local = options.audioTokens || cache.get(cacheKey) || fallback(input);
+    const tokens = options.ruby?.length && (options.audioTokens || !cache.has(cacheKey))
+      ? lmJapanese.withRuby(local, input, options.ruby) : local;
+    const entry = { key, analysisKey: cacheKey, input, options, tokens, promise: null };
     targets.set(target, entry);
     lmJapaneseUi.renderWords(target, entry.tokens, options);
     applyMarkers(target, entry.tokens, options);
-    target.dataset.japaneseState = cache.has(input) ? "ready" : "pending";
-    target.setAttribute("title", cache.has(input) ? "拖选相邻词可查询词组" : "正在载入日语词典；可继续查词");
+    target.dataset.japaneseState = cache.has(cacheKey) ? "ready" : "pending";
+    target.setAttribute("title", cache.has(cacheKey) ? "拖选相邻词可查询词组" : "正在载入日语词典；可继续查词");
     entry.promise = new Promise((resolve) => {
       entry.resolve = resolve;
       deferUntilVisible(target, entry, (priority) => {
         if (entry.started) return;
         entry.started = true;
-        (options.audioTokens ? Promise.resolve(options.audioTokens) : analyze(input, priority)).then((tokens) => {
+        (options.audioTokens ? Promise.resolve(entry.tokens) : analyze(input, priority, options.ruby, options.to)).then((tokens) => {
           if (targets.get(target) !== entry) return tokens;
           const finish = () => {
             if (targets.get(target) !== entry || target.isConnected === false) return;

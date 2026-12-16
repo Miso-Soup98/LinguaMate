@@ -146,19 +146,21 @@ var lmShadowing = (() => {
     function renderSelection(context) {
       const before = clip?.key;
       clip = supported(context.lang) ? segment(context.cues, index, Number(controls.count.value)) : null;
-      const original = clip?.rows.map(row => row.text).join("\n") || "";
+      const { text: original, ruby } = lmCaptionContent.join(clip?.rows || [], "\n");
       controls.cue.lang = context.lang || "en";
       const furigana = /^ja(?:[-_]|$)/i.test(context.lang) && controls.furigana.value === "all";
-      const readingKey = scope + "/" + furigana;
+      const readingKey = scope + "/" + furigana + (ruby ? JSON.stringify(ruby) : "");
       if (renderedText !== original || renderedKey !== readingKey) {
         renderedText = original;
         renderedKey = readingKey;
         controls.cue.textContent = original;
         if (original && furigana && typeof lmJapaneseClient !== "undefined") {
-          lmJapaneseClient.analyze(original).then(tokens => {
+          lmJapaneseClient.analyze(original, true, ruby).catch(() => []).then(tokens => {
             if (!visible || renderedKey !== readingKey || renderedText !== original) return;
+            const parts = lmCaptionContent.readingParts({ text: original, ruby }, tokens);
+            if (!parts.length) return;
             const fragment = document.createDocumentFragment();
-            for (const token of tokens) {
+            for (const token of parts) {
               const word = token.surface || token.text || "";
               if (token.reading && /\p{Script=Han}/u.test(word)) {
                 const ruby = document.createElement("ruby");

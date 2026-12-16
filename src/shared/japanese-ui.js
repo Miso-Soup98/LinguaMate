@@ -1,6 +1,7 @@
 // Shared presentation only. Dictionary analysis and disambiguation stay in the
 // background; a missing reading must never be filled with a guessed reading.
 var lmJapaneseUi = (() => {
+  const annotations = new WeakMap();
   const modes = new Set(["all", "unknown", "hover", "off"]);
   const text = (value) => typeof value === "string" ? value : "";
   const escape = (value) => text(value).replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
@@ -50,6 +51,10 @@ var lmJapaneseUi = (() => {
       const span = document.createElement("span");
       span.className = "lm-word word lm-ja-word";
       span.dataset.word = surface;
+      if (token.expressionHint || token.ruby) annotations.set(span, {
+        ...(token.expressionHint ? { expressionHint: token.expressionHint } : {}),
+        ...(token.ruby ? { ruby: token.ruby, officialReading: true } : {})
+      });
       if (token.audioReading) span.dataset.audioReading = "true";
       span.dataset.surface = surface;
       if (Number.isInteger(token.start)) span.dataset.start = String(token.start);
@@ -70,16 +75,27 @@ var lmJapaneseUi = (() => {
       const known = isKnown({ ...token, surface }, options.known);
       span.classList.toggle("lm-known", known);
       const kana = mode !== "off" && furiganaFor(surface, span.dataset.reading);
-      if (kana) {
+      const appendRuby = (base, value) => {
         const ruby = document.createElement("ruby");
         ruby.className = "lm-ja-ruby";
-        ruby.appendChild(document.createTextNode(surface));
+        ruby.appendChild(document.createTextNode(base));
         const rt = document.createElement("rt");
-        rt.textContent = kana;
+        rt.textContent = value;
         rt.setAttribute("aria-hidden", "true");
         ruby.appendChild(rt);
         span.appendChild(ruby);
-      } else span.textContent = surface;
+      };
+      if (mode !== "off" && token.ruby?.length) {
+        let cursor = 0;
+        for (const mark of token.ruby) {
+          const start = mark.start - token.start, end = mark.end - token.start;
+          if (start > cursor) span.appendChild(document.createTextNode(surface.slice(cursor, start)));
+          appendRuby(surface.slice(start, end), mark.reading);
+          cursor = end;
+        }
+        if (cursor < surface.length) span.appendChild(document.createTextNode(surface.slice(cursor)));
+      } else if (kana) appendRuby(surface, kana);
+      else span.textContent = surface;
       fragment.appendChild(span);
       words.push(span);
     }
@@ -91,7 +107,7 @@ var lmJapaneseUi = (() => {
     const data = element?.dataset || {};
     let candidates = [];
     try { const parsed = JSON.parse(data.candidates || "[]"); if (Array.isArray(parsed)) candidates = parsed; } catch (_) {}
-    return { ...(data.audioReading === "true" ? { audioReading: true } : {}), ...(data.start !== undefined ? { start: Number(data.start) } : {}), surface: text(data.surface) || text(data.word), lemma: text(data.lemma), reading: reading(data.reading), baseReading: reading(data.baseReading), pos: text(data.pos), conjugation: text(data.conjugation), entryId: text(data.entryId), common: data.common === "true" ? true : data.common === "false" ? false : null, grammar: data.grammar === "true", candidates, ambiguous: data.ambiguous === "true" };
+    return { ...annotations.get(element), ...(data.audioReading === "true" ? { audioReading: true } : {}), ...(data.start !== undefined ? { start: Number(data.start) } : {}), surface: text(data.surface) || text(data.word), lemma: text(data.lemma), reading: reading(data.reading), baseReading: reading(data.baseReading), pos: text(data.pos), conjugation: text(data.conjugation), entryId: text(data.entryId), common: data.common === "true" ? true : data.common === "false" ? false : null, grammar: data.grammar === "true", candidates, ambiguous: data.ambiguous === "true" };
   }
 
   function bindGroup(card, group, selectedIndex, choose) {
@@ -122,6 +138,7 @@ var lmJapaneseUi = (() => {
     add("字幕形式", analysis.surface);
     add("辞书形", analysis.lemma);
     add("假名", reading(analysis.reading));
+    if (analysis.officialReading) add("注音来源", "字幕原有注音");
     if (analysis.baseReading && analysis.baseReading !== analysis.reading) add("原形读音", reading(analysis.baseReading));
     add("词性", analysis.pos);
     add("活用", analysis.conjugation);

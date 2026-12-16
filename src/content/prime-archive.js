@@ -40,26 +40,24 @@ var lmPrimeArchive = (() => {
       const work = async () => {
         while (next < pending.length) {
           const index = pending[next++];
-          try {
-            if (failed >= 3) {
-              incompleteReadings++;
-            } else {
-              const tokens = await lmJapaneseClient.analyze(lines[index].text, false);
-              let missing = false;
-              rendered[index] = tokens.map((token) => {
-                const surface = token.surface || token.text || "";
-                const kana = lmJapaneseUi.furiganaFor(surface, token.reading);
-                if (kana) return `<ruby>${escape(surface)}<rt>${escape(kana)}</rt></ruby>`;
-                if (lmJapaneseUi.hasKanji(surface)) missing = true;
-                return escape(surface);
-              }).join("");
-              if (missing) incompleteReadings++;
+          const line = lines[index];
+          let tokens = [];
+          if (failed < 3) {
+            try {
+              tokens = await lmJapaneseClient.analyze(line.text, false, line.ruby);
               failed = 0;
-            }
-          } catch (_) {
-            failed++;
-            incompleteReadings++;
+            } catch (_) { failed++; }
           }
+          const parts = lmCaptionContent.readingParts(line, tokens);
+          let missing = !parts.length;
+          if (parts.length) rendered[index] = parts.map((token) => {
+            const surface = token.surface || token.text || "";
+            const kana = lmJapaneseUi.furiganaFor(surface, token.reading);
+            if (kana) return `<ruby>${escape(surface)}<rt>${escape(kana)}</rt></ruby>`;
+            if (lmJapaneseUi.hasKanji(surface)) missing = true;
+            return escape(surface);
+          }).join("");
+          if (missing) incompleteReadings++;
           done++;
           if (done % 20 === 0 || done === pending.length) progress(done, pending.length);
         }

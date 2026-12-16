@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "description": "__MSG_extDesc__",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "default_locale": "zh_CN",
   "action": {
     "default_title": "__MSG_extName__",
@@ -91,6 +91,7 @@
         "src/shared/shadowing-mic.js",
         "src/shared/shadowing.js",
         "src/shared/dict-session.js",
+        "src/shared/transcript-window.js",
         "src/content/youtube-audio.js",
         "src/content/youtube-progress.js",
         "src/content/youtube.js"
@@ -130,6 +131,7 @@
         "src/shared/shadowing-mic.js",
         "src/shared/shadowing.js",
         "src/shared/dict-session.js",
+        "src/shared/transcript-window.js",
         "src/shared/prime-manifest.js",
         "src/shared/prime-timeline.js",
         "src/content/prime-archive.js",

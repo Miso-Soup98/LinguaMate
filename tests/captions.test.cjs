@@ -106,7 +106,46 @@ valid
   assert.deepEqual(parse(input).cues, [{ start: 0, end: 1000, text: "valid" }]);
 });
 
+test("WebVTT preserves official ruby outside dialogue and normalizes offsets after whitespace and entities", () => {
+  const input = "WEBVTT\nLanguage: ja\n\n00:01.000 --> 00:03.000\n  この<ruby>赤石<rp>（</rp><rt>せきせき</rt><rp>）</rp></ruby>はエイジャといって―\n\n" +
+    "00:03.000 --> 00:06.000\n  &#x1F5FE;   <b><ruby>日<rt>に</rt>本<rt>ほん</rt></ruby></b> &lt;rt&gt; ";
+  assert.deepEqual(parse(input), { lang: "ja", cues: [
+    { start: 1000, end: 3000, text: "この赤石はエイジャといって―", ruby: [{ start: 2, end: 4, reading: "せきせき" }] },
+    { start: 3000, end: 6000, text: "🗾 日本 <rt>", ruby: [{ start: 3, end: 4, reading: "に" }, { start: 4, end: 5, reading: "ほん" }] }
+  ] });
+});
+
+test("unmarked kana stay in the dialogue and non-kana annotations are never promoted to Japanese readings", () => {
+  const cues = [
+    { start: 0, end: 1000, text: "この赤石せきせきは例です" },
+    { start: 1000, end: 2000, text: "<ruby>館<rt>house</rt></ruby>です" },
+    { start: 2000, end: 3000, text: "<ruby>館<rt>やかた</rt></ruby>です" },
+  ];
+  assert.deepEqual(parse(JSON.stringify(cues)).cues, [
+    cues[0],
+    { start: 1000, end: 2000, text: "館です" },
+    { start: 2000, end: 3000, text: "館です", ruby: [{ start: 0, end: 1, reading: "やかた" }] }
+  ]);
+  const corrected = { text: "森です" };
+  assert.equal(context.lmCaptionContent.applyRuby(corrected, parse(JSON.stringify(cues)).cues[2]), false);
+  assert.deepEqual(corrected, { text: "森です" });
+});
+
 const xmlCases = [
+  {
+    name: "TTML inline and inherited tts:ruby omit fallback delimiters, including split reading text",
+    input: '<tt xml:lang="ja" xmlns:tts="http://www.w3.org/ns/ttml#styling"><head><styling><style xml:id="r" tts:ruby="text"/><style xml:id="t" style="r"/><style xml:id="b" tts:ruby="base"/></styling></head><body><p begin="0s" end="3s">この<span tts:ruby="container">\n <span style="b">赤石</span><span tts:ruby="delimiter">（</span><span style="t"><span>せき</span><span>せき</span></span><span tts:ruby="delimiter">）</span>\n</span>はエイジャといって―</p></body></tt>',
+    expected: { lang: "ja", cues: [
+      { start: 0, end: 3000, text: "この赤石はエイジャといって―", ruby: [{ start: 2, end: 4, reading: "せきせき" }] }
+    ] }
+  },
+  {
+    name: "TTML base and annotation containers preserve their parallel ranges",
+    input: '<tt xmlns:t="http://www.w3.org/ns/ttml#styling"><body><p begin="0s" dur="2s">空<br/><span t:ruby="container"><span t:ruby="baseContainer"><span t:ruby="base">赤</span><span t:ruby="base">石</span></span><span t:ruby="textContainer"><span t:ruby="text">せき</span><span t:ruby="text">せき</span></span></span></p></body></tt>',
+    expected: { lang: "", cues: [
+      { start: 0, end: 2000, text: "空 赤石", ruby: [{ start: 2, end: 3, reading: "せき" }, { start: 3, end: 4, reading: "せき" }] }
+    ] }
+  },
   {
     name: "TTML Document roots, namespaces, br and inline spans",
     input: '<?xml version="1.0"?><tt:tt xmlns:tt="http://www.w3.org/ns/ttml" xml:lang="ja"><tt:body><tt:div><tt:p begin="00:00:03.000" end="00:00:04.000">最後</tt:p><tt:p begin="00:00:00.000" dur="2s"><tt:span>こんにちは</tt:span><tt:br/><tt:span>世界 &amp; friends</tt:span></tt:p></tt:div></tt:body></tt:tt>',
@@ -170,6 +209,11 @@ test("XML fixtures run through the real Chrome DOMParser", { timeout: 45000 }, (
         const actual = lmParseCaptionTrack(input);
         return JSON.stringify(actual) === JSON.stringify(expected) ? null : { name, expected, actual };
       }).filter(Boolean);
+      const subtitle = document.createElement("span");
+      subtitle.innerHTML = "この<ruby>赤石<rt>せきせき</rt></ruby>は<br>エイジャ";
+      const expected = { text: "この赤石は エイジャ", ruby: [{ start: 2, end: 4, reading: "せきせき" }] };
+      const actual = lmCaptionContent.dom(subtitle);
+      if (JSON.stringify(expected) !== JSON.stringify(actual)) failures.push({ name: "native HTML ruby", expected, actual });
       document.title = "LM_CAPTIONS_RESULT:" + btoa(unescape(encodeURIComponent(JSON.stringify({ count: cases.length, failures }))));
     };
     const script = `${source}\n(${browserCheck})(${JSON.stringify(xmlCases).replace(/</g, "\\u003c")});`;

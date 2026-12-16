@@ -19,6 +19,7 @@ window.fixtureListeners = [];
 window.fixtureLookups = [];
 window.fixtureDeferredLookup = false;
 window.fixtureTranslations = [];
+window.fixtureTranslationFails = false;
 function area(name) {
   return {
     async get(defaults) { return structuredClone({...defaults,...fixtureData[name]}); },
@@ -40,8 +41,13 @@ window.chrome = {
       if(!fixtureDeferredLookup) callback({ok:true,result:{word:message.word,translation:'fixture meaning'}});
       return;
     }
+    if(message.type==='LM_TRANSLATE_CUES') {
+      fixtureTranslations.push(message);
+      return callback({ok:true,translations:message.lines});
+    }
     if(message.type==='LM_TRANSLATE') {
       fixtureTranslations.push(message);
+      if(fixtureTranslationFails) return callback({ok:false,error:'temporary outage'});
       return callback({ok:true,result:{text:message.text}});
     }
     if(message.type==='LM_JA_ANALYZE') return callback({ok:true,tokens:Array.from(new Intl.Segmenter('ja',{granularity:'word'}).segment(message.text),part=>({text:part.segment,surface:part.segment,lemma:part.segment,isWordLike:part.isWordLike,reading:part.segment==='字幕'?'じまく':'',baseReading:'',pos:'',conjugation:{labels:[]}}))});
@@ -107,6 +113,11 @@ window.checkWordInteraction = async (platform, label) => {
     fixtureCheck(label+' hovering the cached neighbour switches synchronously',second.classList.contains('lm-word-active')&&!first.classList.contains('lm-word-active'));
     advance(500);
     fixtureCheck(label+' cached hover does not request either word again',fixtureLookups.length===count);
+    fixtureCheck(label+' hover presents the short card without full definitions',
+      platform.ui.dict.classList.contains('lm-mini')&&platform.ui.dict.querySelector('.lm-open-full')&&!platform.ui.dict.querySelector('.lm-word-card'));
+    platform.ui.dict.querySelector('.lm-open-full').click();
+    fixtureCheck(label+' opening the full card reuses cached definitions',
+      !platform.ui.dict.classList.contains('lm-mini')&&platform.ui.dict.querySelector('.lm-word-card')&&fixtureLookups.length===count);
     ruby.remove();platform.hideDict();
   } finally {
     window.setTimeout=originalSet;window.clearTimeout=originalClear;
@@ -246,6 +257,37 @@ v.currentTime=281;y.onTick();
 fixtureCheck('Returning to current keeps following subsequent cues',cueVisible(140));
 v.currentTime=281.9;returnButton.click();
 fixtureCheck('Return to current during a subtitle gap reveals the last cue without seeking',cueVisible(140)&&v.currentTime===281.9);
+y.state.cues=Array.from({length:1800},(_,i)=>({start:i*2000,end:i*2000+1750,text:'字幕 '+i+' '+('reactor '.repeat(i%7+1))}));
+y.state.directTranslation=false;
+y.state.nativeCues=[];v.currentTime=1801;y.renderTranscript();y.renderCurrent();
+fixtureCheck('A long YouTube track mounts only a few pages around a distant playing cue',
+  cueVisible(900)&&!cueRow(0)&&!cueRow(1799)&&transcript.querySelectorAll('.lm-cue').length<70);
+const focusedPage=cueRow(900).parentElement;
+const placeholder=transcript.querySelector('.lm-transcript-page[hidden="until-found"]');
+fixtureCheck('Host hidden styles cannot collapse searchable YouTube transcript pages',
+  placeholder.offsetHeight>0&&getComputedStyle(placeholder).contentVisibility==='hidden');
+const editorButton=cueRow(900).querySelector('[data-caption-action="edit"]');
+editorButton.click();
+const editor=cueRow(900).querySelector('textarea');
+editor.value='Edited draft';
+transcript.scrollTop=transcript.scrollHeight;
+transcript.dispatchEvent(new Event('scroll'));
+fixtureCheck('Dragging to the end mounts the last page and preserves an offscreen caption editor',
+  !!cueRow(1799)&&!y.state.followTranscript&&editor.isConnected&&editor.value==='Edited draft');
+focusedPage.querySelector('[data-cancel]').click();
+transcript.scrollTop=transcript.scrollHeight/3;
+transcript.dispatchEvent(new Event('scroll'));
+const manualPosition=readingPosition();
+fixtureCheck('Returning from an editor releases its page and keeps the browser-find source text',
+  !cueRow(900)&&focusedPage.getAttribute('hidden')==='until-found'&&focusedPage.textContent.includes('字幕 900'));
+fsChange(player);fsChange(null);
+const longRestored=readingPosition();
+fixtureCheck('Windowed YouTube captions preserve the same row through fullscreen changes',
+  longRestored[0]===manualPosition[0]&&Math.abs(longRestored[1]-manualPosition[1])<=2);
+y.state.nativeCues[900]={text:'译文在阅读历史时到达'};
+returnButton.click();
+fixtureCheck('Return to current mounts an absent row with the latest translation and lookup controls',
+  cueVisible(900)&&cueRow(900).querySelector('.lm-cue-native').textContent.includes('阅读历史')&&!!cueRow(900).querySelector('.lm-word'));
 y.ui.panel.querySelector('[data-tab="words"]').click();
 fixtureCheck('Return to current is specific to the transcript tab',returnButton.parentElement.hidden);
 delete document.fullscreenElement;
@@ -270,7 +312,22 @@ await shadowStep(1800,41.7);
 fixtureCheck('Shadowing stops at the segment boundary and restores the previous playback speed',v.paused&&v.playbackRate===1.25&&!lab('cue').hidden&&lab('status').textContent.includes('已完成 1 轮'));
 y.ui.panel.querySelector('[data-tab="subs"]').click();
 fixtureCheck('Switching back preserves the subtitle tab and removes the training view',!y.ui.panel.classList.contains('lm-shadow-open')&&y.ui.panel.querySelector('.lm-shadowing').hidden);
-
+y.state.directTranslation=true;y.state.settings.showNative=true;v.currentTime=40.5;
+y.state.nativeCues=[null,{text:'下一句'}];
+fixtureTranslationFails=true;
+y.renderTranscript();y.renderCurrent();await settleFixture();
+const englishRetry=()=>cueRow(0).querySelector('[data-caption-action="translate"]');
+fixtureCheck('English translation failure offers a retry only for the failed caption',
+  englishRetry()?.textContent==='重试翻译'&&!cueRow(1).querySelector('[data-caption-action="translate"]'));
+fixtureTranslationFails=false;
+y.renderTranscript();
+const englishRetryButton=englishRetry();
+englishRetryButton.click();
+fixtureCheck('A remounted English retry button disables during the request',englishRetryButton.disabled);
+await settleFixture();
+fixtureCheck('Retry updates the English overlay and row without seeking or leaving stale actions',
+  fixtureTranslations.at(-1).refresh&&y.ui.nativeLine.textContent===y.state.cues[0].text&&
+  cueRow(0).querySelector('.lm-cue-native').textContent===y.ui.nativeLine.textContent&&!englishRetry()&&v.currentTime===40.5);
 
 `;
 
@@ -510,7 +567,6 @@ nextCaption.remove();
 await settleFixture();
 fixtureCheck('Removing the native subtitle clears the Prime overlay and sidebar highlight',p.ui.learningLine.classList.contains('lm-hidden')&&!p.ui.activeRow);
 
-const viewportFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,40))));
 p.playback.timeline.reset();
 v.currentTime=0.5;
 const wordsPerLine='This is a complete sentence with many interactive words in the subtitle.';
@@ -526,19 +582,45 @@ fixtureCheck('A same-page episode change releases the old transcript and overlay
   !p.state.cues.length&&!p.ui.cueRows.length&&!p.ui.learningLine.textContent&&p.ui.archiveButton.disabled);
 p.applyTrack(JSON.stringify(longTrack),'en','content');
 if (!p.state.followTranscript) p.ui.followButton.click();
-await viewportFrame();
+await settleFixture();
 const longPanel=p.ui.panelBody;
 const firstLine=p.ui.cueRows[0].querySelector('.lm-cue-learning');
-const lastLine=p.ui.cueRows.at(-1).querySelector('.lm-cue-learning');
 fixtureCheck('A long Prime track keeps all transcript text and only creates word nodes near the viewport',
-  p.ui.cueRows.length===1200&&firstLine.querySelector('.lm-word')&&!lastLine.querySelector('.lm-word')&&
-  lastLine.textContent.endsWith('1199')&&longPanel.querySelectorAll('.lm-word').length<700);
+  p.ui.cueRows.length===1200&&firstLine.querySelector('.lm-word')&&!p.ui.cueRows.at(-1)&&
+  longPanel.textContent.includes('subtitle. 1199')&&longPanel.querySelectorAll('.lm-cue').length<70&&longPanel.querySelectorAll('.lm-word').length<700);
 v.currentTime=2398.5;
 p.renderCurrent();
-await viewportFrame();
+const lastLine=p.ui.cueRows.at(-1).querySelector('.lm-cue-learning');
 fixtureCheck('Seeking near the end enables lookup there and releases offscreen word nodes',
-  p.ui.activeRow===p.ui.cueRows.at(-1)&&lastLine.querySelector('.lm-word')&&!firstLine.querySelector('.lm-word')&&
-  firstLine.textContent.endsWith(' 0')&&longPanel.querySelectorAll('.lm-word').length<700);
+  p.ui.activeRow===p.ui.cueRows.at(-1)&&lastLine.querySelector('.lm-word')&&!firstLine.isConnected&&
+  !p.ui.cueRows[0]&&longPanel.textContent.includes('subtitle. 0')&&longPanel.querySelectorAll('.lm-word').length<700);
+longPanel.scrollTop=longPanel.scrollHeight/2;
+longPanel.dispatchEvent(new Event('scroll'));
+const manualTop=longPanel.scrollTop;
+v.currentTime=41;p.renderCurrent();
+fixtureCheck('Prime manual reading does not mount a faraway current cue or steal the scroll position',
+  !p.state.followTranscript&&!p.ui.cueRows[20]&&longPanel.scrollTop===manualTop);
+p.ui.followButton.click();
+const activeBounds=p.ui.activeRow.getBoundingClientRect(),listBounds=longPanel.getBoundingClientRect();
+fixtureCheck('Prime resumes following at the right historical timestamp',
+  p.ui.activeRow===p.ui.cueRows[20]&&activeBounds.top>=listBounds.top-1&&activeBounds.bottom<=listBounds.bottom+1&&
+  longPanel.querySelectorAll('.lm-cue').length<70);
+longPanel.dispatchEvent(new Event('scroll'));
+fixtureCheck('Prime ignores its own return-to-current scroll event',p.state.followTranscript);
+longPanel.scrollTop=longPanel.scrollHeight/2;
+longPanel.dispatchEvent(new Event('scroll'));
+const aheadTop=longPanel.scrollTop;
+v.currentTime=43;p.renderCurrent();
+fixtureCheck('Reading ahead on a complete Prime track survives the next playing cue',
+  !p.state.followTranscript&&longPanel.scrollTop===aheadTop&&!p.ui.cueRows[21]);
+longPanel.scrollTop=longPanel.scrollHeight;
+longPanel.dispatchEvent(new Event('scroll'));
+longPanel.dispatchEvent(new Event('scroll'));
+fixtureCheck('The end of a complete Prime track stays readable without resuming playback follow',
+  !p.state.followTranscript&&p.ui.cueRows.at(-1)?.isConnected);
+p.ui.followButton.click();
+fixtureCheck('Prime can resume following from the end of a complete transcript without seeking',
+  p.state.followTranscript&&p.ui.cueRows[21]?.isConnected&&p.ui.activeRow===p.ui.cueRows[21]&&v.currentTime===43);
 
 const flowHeight=rect(host).height;
 p.mount();p.mount();
@@ -574,11 +656,11 @@ for (const platform of ["youtube", "prime"]) {
       const finish = `
       (async()=>{try{${checks}\n document.title='LM_BROWSER_RESULT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:true,checks:fixtureResults}))));}
       catch(error){document.title='LM_BROWSER_RESULT:'+btoa(unescape(encodeURIComponent(JSON.stringify({passed:false,error:error.stack,checks:fixtureResults}))));}})();`;
-      const scripts = [bridge, shadowFixture, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "shadowing", "prime-manifest", "prime-timeline"].map((name) => source(`src/shared/${name}.js`)), ...(platform === "prime" ? [source("src/content/prime-archive.js")] : []), content, finish];
+      const scripts = [bridge, shadowFixture, source("src/background/service-worker.js"), ...["languages", "defaults", "frequency", "captions", "feedback", "japanese", "japanese-ui", "japanese-client", "vocab-button", "word-card", "dict-session", "transcript-window", "shadowing", "prime-manifest", "prime-timeline"].map((name) => source(`src/shared/${name}.js`)), ...(platform === "prime" ? [source("src/content/prime-archive.js")] : []), content, finish];
       const player = platform === "youtube"
         ? '<div id="video-stage" style="position:relative;width:100vw;height:100vh"><div class="html5-video-player" style="position:relative"><div class="html5-video-container"><video style="width:800px;height:450px;left:50px"></video></div><div class="ytp-chrome-bottom" style="position:absolute;width:calc(100vw - 24px);left:12px;bottom:0"></div></div></div>'
         : '<style>.fixture-fullscreen{position:fixed;inset:0}.fixture-fullscreen .scalingVideoContainer{transform:translateX(12px)}.fixture-fullscreen video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover}.fixture-fullscreen .webPlayerUIContainer{display:block}.webPlayerUIContainer{display:none;position:absolute;inset:0;width:100vw;pointer-events:none}.webPlayerUIContainer button{position:absolute;pointer-events:auto;right:10px;top:10px}</style><div id="prime-player"><div class="fixture-media" style="width:100vw"><div class="scalingVideoContainer"><video></video></div></div><div class="webPlayerUIContainer"><button type="button">Fullscreen</button></div></div>';
-      const html = `<!doctype html><meta charset="utf-8"><title>pending</title><style>body{margin:0;background:#111}video{display:block;width:800px;height:450px}${source("src/content/youtube.css")}${source("src/content/prime.css")}${source("src/shared/shadowing.css")}</style>${player}${scripts.map((script) => `<script>${script.replace(/<\/script/gi, "<\\/script")}</script>`).join("")}`;
+      const html = `<!doctype html><meta charset="utf-8"><title>pending</title><style>body{margin:0;background:#111}video{display:block;width:800px;height:450px}${source("src/content/youtube.css")}${source("src/content/prime.css")}${source("src/shared/shadowing.css")}[hidden]{display:none!important}</style>${player}${scripts.map((script) => `<script>${script.replace(/<\/script/gi, "<\\/script")}</script>`).join("")}`;
       const file = path.join(directory, `${platform}.html`);
       fs.writeFileSync(file, html, "utf8");
       const output = execFileSync(chrome, ["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", `--user-data-dir=${path.join(directory, "profile")}`, "--window-size=1280,900", "--virtual-time-budget=5000", "--dump-dom", pathToFileURL(file).href + "?v=fixture"], { encoding: "utf8", timeout: 35000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });

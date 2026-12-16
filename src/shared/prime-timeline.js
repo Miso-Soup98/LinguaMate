@@ -82,10 +82,24 @@
     return a.replace(wrapSpace, "$1") === b.replace(wrapSpace, "$1");
   }
 
-  function recordLiveCaption(cues, translations, last, now, text, lookaheadMs) {
+  function sameCaption(a, b) {
+    return sameCaptionText(a?.text, b?.text) ||
+      !!(a?.ruby && lmCaptionContent.isFlattenedRuby(b, a)) ||
+      !!(b?.ruby && lmCaptionContent.isFlattenedRuby(a, b));
+  }
+
+  function recordLiveCaption(cues, translations, last, now, text, lookaheadMs, ruby) {
+    const incoming = { text, ruby };
+    function enrich(index) {
+      if (!ruby) return false;
+      const cue = cues[index], original = cue.text;
+      const changed = lmCaptionContent.applyRuby(cue, incoming, { restore: true });
+      if (original !== cue.text) translations[index] = "";
+      return changed;
+    }
     const continuous = last && now >= last.at && now - last.at <= 1500;
     const previous = continuous ? cues[last.index] : null;
-    const continuing = sameCaptionText(previous?.text, text);
+    const continuing = sameCaption(previous, incoming);
     if (previous && !continuing && now > previous.start && !confirmedEnds.has(previous)) {
       previous.end = Math.min(now, cues[last.index + 1]?.start ?? Infinity);
       confirmedEnds.add(previous);
@@ -97,16 +111,16 @@
     const right = cues[index + 1];
     // A seek near an estimated end can land just beyond the last poll.
     const nearTail = !continuous && left && !confirmedEnds.has(left) && now - left.end <= lookaheadMs;
-    const matchesLeft = previous === left ? continuing : sameCaptionText(left?.text, text);
+    const matchesLeft = previous === left ? continuing : sameCaption(left, incoming);
     const reuse = matchesLeft && (now < left.end || nearTail);
-    const nearNext = right && right.start - now <= lookaheadMs && sameCaptionText(right.text, text);
+    const nearNext = right && right.start - now <= lookaheadMs && sameCaption(right, incoming);
     const reachedRepeat = nearNext && confirmedEnds.has(previous) && now >= previous.end;
     // A short cue can arrive one poll late on replay. Only match the known
     // immediate successor in playback order, never a distant repeated phrase.
     if (!reuse && !continuing && !nearNext && previous && index > last.index + 1) {
       const next = cues[last.index + 1];
-      if (now - next.start <= lookaheadMs && sameCaptionText(next.text, text)) {
-        return { at: now, index: last.index + 1, changed: false };
+      if (now - next.start <= lookaheadMs && sameCaption(next, incoming)) {
+        return { at: now, index: last.index + 1, changed: enrich(last.index + 1) };
       }
     }
     let changed = false;
@@ -114,10 +128,15 @@
       // Playback bridged a hole in a partially watched line. Keep the original
       // later object so its outstanding translation can still find the row.
       left.start = previous.start;
+      if (previous.ruby) {
+        const original = left.text;
+        lmCaptionContent.applyRuby(left, previous, { restore: true, fillOnly: true });
+        if (original !== left.text) translations[index] = "";
+      }
       index = last.index;
       cues.splice(index, 1);
       const [priorTranslation] = translations.splice(index, 1);
-      if (!translations[index] && priorTranslation) translations[index] = priorTranslation;
+      if (!translations[index] && priorTranslation && sameCaptionText(previous.text, left.text)) translations[index] = priorTranslation;
       changed = true;
     } else if (!reuse && continuing && !reachedRepeat) {
       index = last.index;
@@ -139,11 +158,12 @@
       changed = true;
     }
     const cue = cues[index];
+    if (enrich(index)) changed = true;
     if (!confirmedEnds.has(cue)) {
       cue.end = Math.min(Math.max(cue.end, now + lookaheadMs), cues[index + 1]?.start ?? Infinity);
     }
     return { at: now, index, changed };
   }
 
-  globalThis.lmPrimeTimeline = { create, navigationIndex, recordLiveCaption, sameCaptionText };
+  globalThis.lmPrimeTimeline = { create, navigationIndex, recordLiveCaption, sameCaptionText, sameCaption };
 })();
